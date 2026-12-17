@@ -41,6 +41,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +57,14 @@ import kotlin.math.roundToInt
 
 /** Audio devices, latency, input calibration, EQ position, and footswitch / MIDI setup. */
 @Composable
-fun SettingsScreen(vm: AmpViewModel, onBack: () -> Unit) {
+fun SettingsScreen(
+    vm: AmpViewModel,
+    onBack: () -> Unit,
+    signedInAs: String? = null,
+    onSignOut: () -> Unit = {},
+) {
+    var showAbout by remember { mutableStateOf(false) }
+    if (showAbout) AboutDialog(onDismiss = { showAbout = false })
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
@@ -66,6 +74,20 @@ fun SettingsScreen(vm: AmpViewModel, onBack: () -> Unit) {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            SettingsCard("Account & app") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(if (signedInAs != null) "TONE3000: @$signedInAs" else "TONE3000: not signed in")
+                        Hint("Sign in from the Browse tab.")
+                    }
+                    if (signedInAs != null) TextButton(onClick = onSignOut) { Text("Sign out") }
+                }
+                HorizontalDivider()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("About Ampfield & open-source credits", modifier = Modifier.weight(1f))
+                    TextButton(onClick = { showAbout = true }) { Text("About") }
+                }
+            }
             AudioSection(vm)
             LatencySection(vm)
             ShareSection(vm)

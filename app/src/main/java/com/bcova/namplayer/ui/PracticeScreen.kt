@@ -55,11 +55,12 @@ import kotlin.math.roundToInt
 
 /** Metronome + drum loops, looper, backing tracks. Everything plays through your headphones with the rig. */
 @Composable
-fun PracticeScreen(amp: AmpViewModel, onBack: () -> Unit, vm: PracticeViewModel = viewModel()) {
+fun PracticeScreen(amp: AmpViewModel, onBack: (() -> Unit)? = null, vm: PracticeViewModel = viewModel()) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-            Text("Practice", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+            else Spacer(Modifier.width(16.dp))
+            Text("Practice", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
             if (!amp.running) {
                 Button(onClick = amp::toggleAudio, modifier = Modifier.padding(end = 8.dp)) { Text("Start audio") }
             }

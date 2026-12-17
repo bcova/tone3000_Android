@@ -15,8 +15,8 @@ android {
         minSdk = 26 // Android 8.0: AAudio low-latency audio
         targetSdk = 35
         // Raise versionCode by 1 for every build you share, or phones won't install it as an update.
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         // TONE3000 publishable key (client_id). Safe to ship in the app, per TONE3000's docs.
         // Set in gradle.properties as t3kClientId. NEVER put the secret key (t3k_cs_…) here.
@@ -37,6 +37,17 @@ android {
             cmake {
                 arguments += listOf("-DANDROID_STL=c++_shared")
             }
+        }
+    }
+
+    signingConfigs {
+        // A shared TEST key kept in the repo, so debug APKs built anywhere (Android Studio, the
+        // cloud, CI) install over each other as updates. Not for release: use your own private key.
+        getByName("debug") {
+            storeFile = file("ampfield-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
         }
     }
 

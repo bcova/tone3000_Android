@@ -36,6 +36,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
                 Credit("Eigen", "Mozilla Public License 2.0")
                 Credit("nlohmann/json", "© Niels Lohmann · MIT License")
                 Credit("AndroidX, Jetpack Compose, Kotlin, Coil", "Apache License 2.0")
+                Credit("Inter and Space Grotesk fonts", "SIL Open Font License 1.1")
                 Text(
                     "Full license texts: github.com/bcova/tone3000_android",
                     style = MaterialTheme.typography.bodySmall,

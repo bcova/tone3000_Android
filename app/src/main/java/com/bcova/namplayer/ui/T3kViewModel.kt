@@ -44,6 +44,9 @@ sealed interface Screen {
     data object Practice : Screen
 }
 
+/** The bottom tabs. */
+enum class MainTab(val label: String) { RIG("Rig"), BROWSE("Browse"), PRACTICE("Practice"), LIVE("Live") }
+
 /** Which list the tag/make picker is showing. */
 enum class SuggestionKind { TAGS, MAKES }
 
@@ -88,6 +91,30 @@ class T3kViewModel(app: Application) : AndroidViewModel(app) {
     private fun replaceTop(s: Screen) {
         if (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
         backStack.add(s)
+    }
+
+    var mainTab by mutableStateOf(MainTab.RIG)
+        private set
+
+    fun selectMainTab(tab: MainTab) {
+        popToPlayer()
+        mainTab = tab
+        if (tab == MainTab.BROWSE && signedIn) {
+            if (tones.isEmpty() && !listLoading) refreshList()
+            loadUser()
+        }
+    }
+
+    // ---- Quick preview (the ▶ on a tone): TONE3000's player in a sheet
+    var previewTone by mutableStateOf<Tone?>(null)
+        private set
+
+    fun preview(tone: Tone) {
+        previewTone = tone
+    }
+
+    fun closePreview() {
+        previewTone = null
     }
 
     private fun popToPlayer() {
@@ -163,10 +190,15 @@ class T3kViewModel(app: Application) : AndroidViewModel(app) {
                 client.exchangeCode(code, pending.verifier)
                 signedIn = true
                 loadUser()
-                val library = Screen.Library(pending.target)
                 // After sign-in, the tone list is the first view (TONE3000 design rule 4).
-                if (screen is Screen.Partnership) replaceTop(library)
-                else if (screen !is Screen.Library) push(library)
+                if (pending.target.isAuto) {
+                    popToPlayer()
+                    mainTab = MainTab.BROWSE
+                } else {
+                    val library = Screen.Library(pending.target)
+                    if (screen is Screen.Partnership) replaceTop(library)
+                    else if (screen !is Screen.Library) push(library)
+                }
                 if (callback.toneId != null && !callback.canceled) {
                     push(Screen.ToneDetail(callback.toneId, pending.target))
                     openDetail(callback.toneId)
@@ -184,6 +216,7 @@ class T3kViewModel(app: Application) : AndroidViewModel(app) {
         user = null
         tones.clear()
         popToPlayer()
+        mainTab = MainTab.RIG
     }
 
     private fun loadUser() {
@@ -297,7 +330,13 @@ class T3kViewModel(app: Application) : AndroidViewModel(app) {
                 val file = File(getApplication<Application>().cacheDir, "t3k/${model.id}.$ext")
                 if (!file.exists()) client.download(model, file)
                 val error = install(file, tone, model, target)
-                if (error == null) popToPlayer() else state.error = error
+                if (error == null) {
+                    previewTone = null
+                    popToPlayer()
+                    mainTab = MainTab.RIG // show the tone in the chain
+                } else {
+                    state.error = error
+                }
             } catch (e: SignedOutException) {
                 handleSignedOut(e)
             } catch (e: Exception) {
@@ -450,9 +489,10 @@ class T3kViewModel(app: Application) : AndroidViewModel(app) {
             is Screen.Library -> s.target
             is Screen.ToneDetail -> s.target
             is Screen.Search -> s.target
-            else -> BlockTarget(-1L, com.bcova.namplayer.t3k.BlockKind.ANY)
+            else -> BlockTarget.AUTO
         }
         popToPlayer()
-        push(Screen.Partnership(target))
+        if (target.isAuto) mainTab = MainTab.BROWSE // the Browse tab shows the sign-in card itself
+        else push(Screen.Partnership(target))
     }
 }

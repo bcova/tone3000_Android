@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -71,14 +72,16 @@ import com.bcova.namplayer.t3k.Tone
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-fun PartnershipScreen(target: BlockTarget, vm: T3kViewModel) {
+fun PartnershipScreen(target: BlockTarget, vm: T3kViewModel, asTab: Boolean = false) {
     val context = LocalContext.current
     Column(
         Modifier.fillMaxSize().padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(Modifier.fillMaxWidth()) {
-            IconButton(onClick = { vm.back() }) { Icon(Icons.Default.Close, contentDescription = "Close") }
+        if (!asTab) {
+            Row(Modifier.fillMaxWidth()) {
+                IconButton(onClick = { vm.back() }) { Icon(Icons.Default.Close, contentDescription = "Close") }
+            }
         }
         Spacer(Modifier.weight(1f))
         Text("Ampfield", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
@@ -115,7 +118,7 @@ fun PartnershipScreen(target: BlockTarget, vm: T3kViewModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun LibraryScreen(target: BlockTarget, vm: T3kViewModel) {
+fun LibraryScreen(target: BlockTarget, vm: T3kViewModel, asTab: Boolean = false) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val nearEnd by remember {
@@ -129,7 +132,22 @@ fun LibraryScreen(target: BlockTarget, vm: T3kViewModel) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
+            if (asTab) {
+                // The Browse tab's own header.
+                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Browse", style = MaterialTheme.typography.headlineMedium)
+                        PoweredByT3k()
+                    }
+                    vm.user?.let { user ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Avatar(user.avatarUrl, 28.dp)
+                            Spacer(Modifier.width(6.dp))
+                            Text("@${user.username}", style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 110.dp))
+                        }
+                    }
+                }
+            } else TopAppBar(
                 windowInsets = WindowInsets(0, 0, 0, 0),
                 navigationIcon = {
                     IconButton(onClick = { vm.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
@@ -174,21 +192,21 @@ fun LibraryScreen(target: BlockTarget, vm: T3kViewModel) {
                 // Looks like a search box; opens the full search screen.
                 Surface(
                     onClick = { vm.openSearch(target) },
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    shape = MaterialTheme.shapes.medium,
+                    color = Studio.Panel,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Studio.Line),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
                 ) {
-                    Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.padding(horizontal = 14.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Search, contentDescription = null, tint = Studio.Muted)
                         Spacer(Modifier.width(10.dp))
-                        Text("Search all tones, tags, gear…", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                        PoweredByT3k()
+                        Text("Search amps, pedals, cabs, tags…", color = Studio.Muted, modifier = Modifier.weight(1f))
                     }
                 }
-            } else {
+            } else if (!asTab) {
                 Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), Alignment.CenterEnd) { PoweredByT3k() }
             }
-            ScrollableTabRow(selectedTabIndex = vm.tab.ordinal, edgePadding = 8.dp) {
+            ScrollableTabRow(selectedTabIndex = vm.tab.ordinal, edgePadding = 12.dp, containerColor = Studio.Ground, divider = { HorizontalDivider(color = Studio.Line) }) {
                 LibraryTab.entries.forEach { t ->
                     Tab(selected = vm.tab == t, onClick = { vm.selectTab(t) }, text = { Text(t.label) })
                 }
@@ -199,8 +217,10 @@ fun LibraryScreen(target: BlockTarget, vm: T3kViewModel) {
                     tone,
                     favorite = if (T3kConfig.IN_APP_FAVORITES) vm.isFavorite(tone) else null,
                     onFavorite = { vm.toggleFavorite(tone) },
+                    previewing = vm.previewTone?.id == tone.id,
+                    onPreview = { vm.preview(tone) },
                 ) { vm.openTone(tone, target) }
-                    HorizontalDivider(Modifier.padding(start = 92.dp), color = MaterialTheme.colorScheme.surfaceVariant)
+                    HorizontalDivider(Modifier.padding(start = 88.dp, end = 20.dp), color = Studio.Line)
                 }
                 if (vm.listLoading) {
                     item { Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) { CircularProgressIndicator() } }
@@ -266,7 +286,7 @@ private fun ErrorBox(message: String, onRetry: () -> Unit) {
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-fun ToneDetailScreen(vm: T3kViewModel, onInstall: () -> Unit) {
+fun ToneDetailScreen(vm: T3kViewModel, onInstall: () -> Unit, audioMayBlock: Boolean = false, onStopAudio: () -> Unit = {}) {
     val context = LocalContext.current
     val state = vm.detail
     val tone = state.tone
@@ -283,7 +303,8 @@ fun ToneDetailScreen(vm: T3kViewModel, onInstall: () -> Unit) {
                             Spacer(Modifier.width(10.dp))
                             Text("Downloading…")
                         } else {
-                            val kind = (vm.screen as? Screen.ToneDetail)?.target?.kind
+                            val target = (vm.screen as? Screen.ToneDetail)?.target
+                            val kind = if (target == null || target.isAuto) tone?.let { BlockTarget.kindFor(it) } else target.kind
                             Text("Load into ${kind?.label?.lowercase() ?: "chain"} block", fontWeight = FontWeight.Bold)
                         }
                     }
@@ -316,6 +337,12 @@ fun ToneDetailScreen(vm: T3kViewModel, onInstall: () -> Unit) {
                     }
                     CreatorRow(tone.user, avatarSize = 24.dp)
                     PoweredByT3k()
+                    if (tone.isSupported && tone.url != null) {
+                        // Hear it first: TONE3000's own player (public tones only).
+                        Text("HEAR IT", style = SectionLabel)
+                        TonePlayer(tone.id, compact = false)
+                        PreviewAudioHint(audioMayBlock, onStopAudio)
+                    }
                     tone.description?.takeIf { it.isNotBlank() }?.let { Description(it) }
 
                     Text("MODEL", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

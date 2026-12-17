@@ -300,6 +300,10 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
         return block
     }
 
+    /** For a tone picked from the Browse tab: an empty block of its kind, else the first of its kind. */
+    private fun autoBlock(kind: BlockKind): ChainBlock? =
+        blocks.firstOrNull { it.kind == kind && it.isEmpty } ?: blocks.firstOrNull { it.kind == kind }
+
     fun removeBlock(block: ChainBlock) {
         NativeAudio.removeBlock(block.id)
         blocks.remove(block)
@@ -346,7 +350,9 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
      */
     suspend fun loadFile(blockId: Long, kind: BlockKind, file: File, tone: LoadedTone?, preferredName: String? = null): String? =
         rigLock.withLock {
-            val block = blocks.firstOrNull { it.id == blockId } ?: addBlock(kind) ?: return@withLock message
+            val block = blocks.firstOrNull { it.id == blockId }
+                ?: (if (blockId < 0) autoBlock(kind) else null) // from the Browse tab: pick a fitting block
+                ?: addBlock(kind) ?: return@withLock message
             loadIntoBlock(block, file, tone, preferredName ?: file.name)
         }
 

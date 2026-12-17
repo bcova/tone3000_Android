@@ -1,6 +1,9 @@
 package com.bcova.namplayer.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,13 +22,33 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.em
+import com.bcova.namplayer.t3k.BlockKind
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -109,44 +132,183 @@ fun CreatorRow(user: T3kUser, avatarSize: Dp = 18.dp) {
 }
 
 @Composable
-fun Chip(text: String, color: Color = MaterialTheme.colorScheme.surfaceVariant) {
-    Surface(color = color, shape = RoundedCornerShape(4.dp)) {
+fun Chip(text: String, color: Color = Studio.Line, textColor: Color = Color(0xFFC9C9CE)) {
+    Surface(color = color, shape = RoundedCornerShape(5.dp)) {
         Text(
-            text,
+            text.uppercase(),
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
+            color = textColor,
+            letterSpacing = 0.04.em,
         )
     }
 }
 
-/** One row in a tone list: image, title, gear type, format, creator. */
+/** Round ▶ / ❚❚ button for hearing a tone. Filled amber while it's the one previewing. */
 @Composable
-fun ToneRow(tone: Tone, favorite: Boolean? = null, onFavorite: () -> Unit = {}, onClick: () -> Unit) {
+fun PreviewButton(active: Boolean, label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(if (active) Studio.Amber else Color.Transparent)
+            .border(1.dp, if (active) Studio.Amber else Studio.Line, CircleShape)
+            .clickable(onClickLabel = label, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Default.PlayArrow,
+            contentDescription = label,
+            tint = if (active) Studio.Ground else Studio.Ink,
+            modifier = Modifier.size(22.dp),
+        )
+    }
+}
+
+/** One row in a tone list: image, title, gear type, format, creator, preview and favorite. */
+@Composable
+fun ToneRow(
+    tone: Tone,
+    favorite: Boolean? = null,
+    onFavorite: () -> Unit = {},
+    previewing: Boolean = false,
+    onPreview: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
     Row(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 20.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ToneImage(tone.imageUrl, Modifier.size(64.dp))
+        ToneImage(tone.imageUrl, Modifier.size(56.dp), corner = 12.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(tone.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(tone.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (tone.gearLabel.isNotEmpty()) Chip(tone.gearLabel)
-                Chip(
-                    tone.formatLabel,
-                    if (tone.isSupported) MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
-                    else MaterialTheme.colorScheme.surfaceVariant,
+                Chip(tone.formatLabel)
+                if (!tone.isSupported) Chip("Not supported", Studio.Danger.copy(alpha = 0.25f), Studio.Ink)
+                Text(
+                    "@${tone.user.username}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Studio.Muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                if (!tone.isSupported) Chip("Not supported", MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
             }
-            CreatorRow(tone.user)
+        }
+        if (onPreview != null && tone.isSupported) {
+            Spacer(Modifier.width(8.dp))
+            PreviewButton(previewing, if (previewing) "Previewing ${tone.title}" else "Preview ${tone.title}", onPreview)
         }
         if (favorite != null) FavoriteButton(favorite, onFavorite)
     }
+}
+
+/** A block kind's colors and short code, used in chain rows, tiles and Live mode. */
+data class KindStyle(val code: String, val tint: Color, val deep: Color, val pedal: Color)
+
+fun kindStyle(kind: BlockKind): KindStyle = when (kind) {
+    BlockKind.PEDAL -> KindStyle("PDL", Studio.Green, Studio.GreenDeep, Color(0xFF3DDC84))
+    BlockKind.AMP -> KindStyle("AMP", Studio.Amber, Studio.AmberDeep, Color(0xFFFF9F43))
+    BlockKind.CAB -> KindStyle("CAB", Studio.Blue, Studio.BlueDeep, Color(0xFF6CB6FF))
+    BlockKind.OUTBOARD -> KindStyle("OUT", Color(0xFFFFD166), Color(0xFF2A2614), Color(0xFFFFD166))
+    BlockKind.SPACE -> KindStyle("SPC", Color(0xFFC39BFF), Color(0xFF221B2E), Color(0xFFC39BFF))
+    BlockKind.ANY -> KindStyle("ANY", Color(0xFFC9C9CE), Color(0xFF1E1E22), Color(0xFFB8BEC8))
+}
+
+/** The square tile with a block kind's code ("AMP"). */
+@Composable
+fun KindTile(kind: BlockKind, size: Dp = 44.dp) {
+    val k = kindStyle(kind)
+    Box(Modifier.size(size).clip(RoundedCornerShape(10.dp)).background(k.deep), contentAlignment = Alignment.Center) {
+        Text(k.code, color = k.tint, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+    }
+}
+
+/**
+ * A rotary knob: drag up/down (or right/left) to turn it. Shows an amber arc from 7 to 5 o'clock.
+ * Screen readers can set it like a slider.
+ */
+@Composable
+fun Knob(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    valueText: String,
+    onChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    size: Dp = 56.dp,
+) {
+    val span = range.endInclusive - range.start
+    val fraction = ((value - range.start) / span).coerceIn(0f, 1f)
+    val latest by rememberUpdatedState(value)
+    Column(
+        modifier
+            .semantics(mergeDescendants = true) {
+                contentDescription = label
+                stateDescription = valueText
+                progressBarRangeInfo = ProgressBarRangeInfo(value, range)
+                setProgress { v -> onChange(v.coerceIn(range.start, range.endInclusive)); true }
+            }
+            .alpha(if (enabled) 1f else 0.45f),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Canvas(
+            Modifier
+                .size(size)
+                .pointerInput(range) {
+                    // A full turn is about 200 px of dragging.
+                    detectDragGestures { change, drag ->
+                        change.consume()
+                        val delta = (drag.x - drag.y) / 200f * span
+                        onChange((latest + delta).coerceIn(range.start, range.endInclusive))
+                    }
+                },
+        ) {
+            val stroke = 4.dp.toPx()
+            val inset = stroke / 2 + 2.dp.toPx()
+            val arcSize = androidx.compose.ui.geometry.Size(this.size.width - inset * 2, this.size.height - inset * 2)
+            val topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
+            drawArc(Studio.Line, 135f, 270f, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+            drawArc(Studio.Amber, 135f, 270f * fraction, false, topLeft, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
+            val r = this.size.minDimension * 0.27f
+            drawCircle(Color(0xFF1E1E22), r)
+            val angle = Math.toRadians((135.0 + 270.0 * fraction))
+            val c = center
+            drawLine(
+                Studio.Ink,
+                c + androidx.compose.ui.geometry.Offset((cos(angle) * r * 0.35f).toFloat(), (sin(angle) * r * 0.35f).toFloat()),
+                c + androidx.compose.ui.geometry.Offset((cos(angle) * r * 0.9f).toFloat(), (sin(angle) * r * 0.9f).toFloat()),
+                strokeWidth = 2.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+        }
+        Text(label, style = MaterialTheme.typography.labelMedium, color = Color(0xFFC9C9CE))
+        Text(valueText, style = MaterialTheme.typography.labelSmall, color = Studio.Muted)
+    }
+}
+
+/** On/off switch in the Studio style (amber when on). */
+@Composable
+fun StudioSwitch(checked: Boolean, onChange: (Boolean) -> Unit, label: String) {
+    Switch(
+        checked = checked,
+        onCheckedChange = onChange,
+        modifier = Modifier.semantics { contentDescription = label },
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = Studio.Ground,
+            checkedTrackColor = Studio.Amber,
+            checkedBorderColor = Studio.Amber,
+            uncheckedThumbColor = Studio.Muted,
+            uncheckedTrackColor = Color(0xFF2E2E34),
+            uncheckedBorderColor = Color(0xFF2E2E34),
+        ),
+    )
 }
 
 /** Heart button: filled when the tone is in your TONE3000 favorites. */

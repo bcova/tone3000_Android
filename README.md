@@ -110,6 +110,18 @@ A2 only, calibrated, and verified creators.
 In desktop tests, a "standard" WaveNet model used about 25% of one fast CPU core. That may be too much
 for older phones. If you hear crackles, try a lighter capture.
 
+## Design
+
+Ampfield uses the **Studio** look: near-black, one amber accent, Inter + Space Grotesk (SIL OFL, see `licenses/`).
+Bottom tabs: **Rig · Browse · Practice · Live**. Live mode uses big stompbox tiles.
+Tones can be previewed with TONE3000's official [embed player](https://www.tone3000.com/embed/docs)
+(▶ on a tone, and on each tone's page).
+
+## Test builds
+
+Debug builds are signed with a shared **test** key in the repo (`app/ampfield-debug.keystore`), so an APK built
+anywhere (Android Studio, the cloud, CI) installs over another as an update. It is NOT for public releases.
+
 ## Share the app (signed APK)
 
 Android apps must be **signed** with your own key. Updates must use the **same key**, or phones refuse them.

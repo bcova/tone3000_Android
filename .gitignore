@@ -13,3 +13,5 @@ captures/
 *.jks
 *.keystore
 keystore.properties
+# ...except the shared TEST key for debug builds (see app/build.gradle.kts).
+!app/ampfield-debug.keystore
