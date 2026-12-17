@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,6 +54,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -187,19 +197,55 @@ fun RigScreen(vm: AmpViewModel, onBrowse: (BlockTarget) -> Unit, onTuner: () -> 
             // ---- Chain
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("SIGNAL CHAIN", style = SectionLabel, modifier = Modifier.weight(1f))
+                if (vm.chainOutOfOrder) TextButton(onClick = vm::tidyOrder) { Text("Tidy order", color = Studio.Muted) }
                 if (vm.canAddBlock) TextButton(onClick = { showAdd = true }) { Text("+ Add block", color = Studio.Amber) }
             }
+            // Hold a block and drag it up or down to reorder the chain.
+            val haptics = LocalHapticFeedback.current
+            var dragId by remember { mutableStateOf<Long?>(null) }
+            var dragOffset by remember { mutableFloatStateOf(0f) }
+            var rowStep by remember { mutableFloatStateOf(1f) }
+            val gapPx = with(LocalDensity.current) { 8.dp.toPx() }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 vm.blocks.forEach { block ->
                     key(block.id) {
+                        val dragging = dragId == block.id
                         ChainRow(
                             block,
+                            dragging = dragging,
                             onOpen = { if (block.isEmpty) onBrowse(BlockTarget(block.id, block.kind)) else sheetFor = block.id },
                             onToggle = { vm.setEnabled(block, it) },
+                            onRemove = { vm.removeBlock(block) },
+                            modifier = Modifier
+                                .onSizeChanged { rowStep = it.height + gapPx }
+                                .zIndex(if (dragging) 1f else 0f)
+                                .graphicsLayer { translationY = if (dragging) dragOffset else 0f }
+                                .pointerInput(block.id) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = {
+                                            dragId = block.id
+                                            dragOffset = 0f
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        },
+                                        onDrag = { change, amount ->
+                                            change.consume()
+                                            dragOffset += amount.y
+                                            val index = vm.blocks.indexOf(block)
+                                            if (dragOffset > rowStep / 2 && index < vm.blocks.lastIndex) {
+                                                vm.move(block, 1); dragOffset -= rowStep
+                                            } else if (dragOffset < -rowStep / 2 && index > 0) {
+                                                vm.move(block, -1); dragOffset += rowStep
+                                            }
+                                        },
+                                        onDragEnd = { dragId = null; dragOffset = 0f },
+                                        onDragCancel = { dragId = null; dragOffset = 0f },
+                                    )
+                                },
                         )
                     }
                 }
                 if (vm.blocks.isEmpty()) Text("No blocks. Tap + Add block.", color = Studio.Muted, style = MaterialTheme.typography.bodyMedium)
+                else Text("Hold a block and drag to reorder. Usual order: pedals → amp → cab → outboard → space.", style = MaterialTheme.typography.bodySmall, color = Studio.Muted)
             }
 
             // ---- Knobs
@@ -251,10 +297,15 @@ fun RigScreen(vm: AmpViewModel, onBrowse: (BlockTarget) -> Unit, onTuner: () -> 
 
     if (showPresets) PresetsSheet(vm, onDismiss = { showPresets = false })
     if (showAdd) {
-        AddBlockSheet(onDismiss = { showAdd = false }) { kind ->
-            showAdd = false
-            vm.addBlock(kind)?.let { onBrowse(BlockTarget(it.id, it.kind)) }
-        }
+        AddBlockSheet(
+            onDismiss = { showAdd = false },
+            // The block is only added once a tone is loaded, so backing out leaves no empty block.
+            onPick = { kind -> showAdd = false; onBrowse(BlockTarget.newBlock(kind)) },
+            onPickFile = { kind ->
+                showAdd = false
+                vm.addBlock(kind)?.let { pickingFor = it.id; filePicker.launch(arrayOf("*/*")) }
+            },
+        )
     }
     sheetFor?.let { id ->
         val block = vm.blocks.firstOrNull { it.id == id }
@@ -297,11 +348,19 @@ private fun EqKnob(label: String, value: Float, enabled: Boolean, modifier: Modi
 
 /** One block in the chain: kind tile, what's loaded, on/off. Tap for its options. */
 @Composable
-private fun ChainRow(block: ChainBlock, onOpen: () -> Unit, onToggle: (Boolean) -> Unit) {
+private fun ChainRow(
+    block: ChainBlock,
+    dragging: Boolean,
+    onOpen: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val tone = block.tone
     Row(
-        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).background(Studio.Panel)
-            .border(1.dp, if (block.enabled && !block.isEmpty) Studio.Line else Studio.Line, MaterialTheme.shapes.medium)
+        modifier.fillMaxWidth().shadow(if (dragging) 12.dp else 0.dp, MaterialTheme.shapes.medium)
+            .clip(MaterialTheme.shapes.medium).background(if (dragging) Studio.PanelHigh else Studio.Panel)
+            .border(1.dp, if (dragging) Studio.Amber else Studio.Line, MaterialTheme.shapes.medium)
             .clickable(onClick = onOpen).padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -331,7 +390,9 @@ private fun ChainRow(block: ChainBlock, onOpen: () -> Unit, onToggle: (Boolean) 
         }
         when {
             block.loading -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-            block.isEmpty -> Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Studio.Muted)
+            block.isEmpty -> IconButton(onClick = onRemove) {
+                Icon(Icons.Default.Close, contentDescription = "Remove empty ${block.kind.label} block", tint = Studio.Muted)
+            }
             else -> StudioSwitch(block.enabled, onToggle, "${block.kind.label} on")
         }
     }
@@ -391,7 +452,7 @@ private fun BlockSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AddBlockSheet(onDismiss: () -> Unit, onPick: (BlockKind) -> Unit) {
+private fun AddBlockSheet(onDismiss: () -> Unit, onPick: (BlockKind) -> Unit, onPickFile: (BlockKind) -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Studio.PanelHigh) {
         Column(Modifier.padding(bottom = 24.dp)) {
             Text("Add a block", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
@@ -402,10 +463,11 @@ private fun AddBlockSheet(onDismiss: () -> Unit, onPick: (BlockKind) -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     KindTile(kind)
-                    Column {
+                    Column(Modifier.weight(1f)) {
                         Text(kind.label, style = MaterialTheme.typography.titleSmall)
                         Text(kind.hint, style = MaterialTheme.typography.bodySmall, color = Studio.Muted)
                     }
+                    TextButton(onClick = { onPickFile(kind) }) { Text("From phone", color = Studio.Muted) }
                 }
             }
             Text(

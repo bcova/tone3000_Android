@@ -30,6 +30,7 @@ import com.bcova.namplayer.rig.SavedSession
 import com.bcova.namplayer.rig.TunerReading
 import com.bcova.namplayer.rig.noteFor
 import com.bcova.namplayer.t3k.BlockKind
+import com.bcova.namplayer.t3k.BlockTarget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -288,13 +289,9 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
             return null
         }
         val block = ChainBlock(nextId++, kind)
-        // New cabs and spaces go at the end; pedals before the first amp; others before the first cab.
-        val index = when (kind) {
-            BlockKind.PEDAL -> blocks.indexOfFirst { it.kind == BlockKind.AMP }.takeIf { it >= 0 } ?: blocks.size
-            BlockKind.AMP, BlockKind.OUTBOARD, BlockKind.ANY ->
-                blocks.indexOfFirst { it.kind == BlockKind.CAB || it.kind == BlockKind.SPACE }.takeIf { it >= 0 } ?: blocks.size
-            BlockKind.CAB, BlockKind.SPACE -> blocks.size
-        }
+        // The usual order: pedals -> amp -> cab -> outboard -> space. A new block goes right after
+        // the last block that comes before it in that order.
+        val index = blocks.indexOfLast { rank(it.kind) <= rank(kind) } + 1
         blocks.add(index, block)
         pushOrder()
         return block
@@ -318,6 +315,25 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
         block.tone = null
         block.enabled = true
         block.levelDb = 0f
+    }
+
+    /** True when the chain isn't in the usual pedals -> amp -> cab -> outboard -> space order. */
+    val chainOutOfOrder: Boolean get() = blocks.zipWithNext().any { (a, b) -> rank(a.kind) > rank(b.kind) }
+
+    /** Puts the chain in the usual order (blocks of the same kind keep their order). */
+    fun tidyOrder() {
+        val sorted = blocks.sortedBy { rank(it.kind) }
+        blocks.clear()
+        blocks.addAll(sorted)
+        pushOrder()
+    }
+
+    private fun rank(kind: BlockKind): Int = when (kind) {
+        BlockKind.PEDAL -> 0
+        BlockKind.AMP, BlockKind.ANY -> 1
+        BlockKind.CAB -> 2
+        BlockKind.OUTBOARD -> 3
+        BlockKind.SPACE -> 4
     }
 
     fun move(block: ChainBlock, delta: Int) {
@@ -351,7 +367,7 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun loadFile(blockId: Long, kind: BlockKind, file: File, tone: LoadedTone?, preferredName: String? = null): String? =
         rigLock.withLock {
             val block = blocks.firstOrNull { it.id == blockId }
-                ?: (if (blockId < 0) autoBlock(kind) else null) // from the Browse tab: pick a fitting block
+                ?: (if (blockId == BlockTarget.AUTO.blockId) autoBlock(kind) else null) // Browse tab: a fitting block
                 ?: addBlock(kind) ?: return@withLock message
             loadIntoBlock(block, file, tone, preferredName ?: file.name)
         }
@@ -411,6 +427,38 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
             .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { c -> if (c.moveToFirst()) return c.getString(0) }
         return uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+    }
+
+    // ---- Tones saved on this phone (the library folder)
+
+    /** A tone file kept on the phone, and what uses it. */
+    data class StoredTone(val file: String, val label: String, val bytes: Long, val usedBy: List<String>)
+
+    /** Every saved tone file, with which presets (or the current rig) use it. */
+    suspend fun storedTones(): List<StoredTone> {
+        val current = snapshot()
+        val sources = listOf("Current rig" to current) + presets.map { it.name to it.rig }
+        return withContext(Dispatchers.IO) {
+            store.libraryDir.listFiles().orEmpty().filter { it.isFile && !it.name.endsWith(".part") }.map { f ->
+                val uses = sources.filter { (_, rig) -> rig.blocks.any { it.file == f.name } }.map { it.first }
+                val named = sources.asSequence().flatMap { it.second.blocks.asSequence() }.firstOrNull { it.file == f.name }
+                val label = named?.tone?.let { "${it.title} · ${it.modelName}" } ?: named?.fileName ?: f.name
+                StoredTone(f.name, label, f.length(), uses)
+            }.sortedBy { it.label.lowercase() }
+        }
+    }
+
+    /** Deletes a saved tone that nothing uses (a tone in use must be removed from the rig/presets first). */
+    fun deleteStoredTones(files: List<String>, onDone: () -> Unit) {
+        val inUse = snapshot().files + presets.flatMap { it.rig.files }
+        if (files.any { it in inUse }) {
+            message = "That tone is still used by your rig or a preset. Remove it there first."
+            return
+        }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { files.forEach { store.libraryFile(it).delete() } }
+            onDone()
+        }
     }
 
     // ---- Saving: current setup, presets

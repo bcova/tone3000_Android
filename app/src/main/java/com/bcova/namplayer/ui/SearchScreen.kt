@@ -121,7 +121,8 @@ fun SearchScreen(target: BlockTarget, vm: T3kViewModel) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
-            PoweredByT3k()
+            // Your favorites/downloads of this kind, one tap away.
+            TextButton(onClick = { vm.openLibrary(target) }) { Text("Your tones") }
         }
 
         // ---- Filter chips (scroll sideways)

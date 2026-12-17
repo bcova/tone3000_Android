@@ -20,6 +20,7 @@ import com.bcova.namplayer.t3k.PendingAuth
 import com.bcova.namplayer.t3k.Pkce
 import com.bcova.namplayer.t3k.SignedOutException
 import com.bcova.namplayer.t3k.T3kClient
+import com.bcova.namplayer.t3k.T3kConfig
 import com.bcova.namplayer.t3k.T3kUser
 import com.bcova.namplayer.t3k.BlockTarget
 import com.bcova.namplayer.t3k.TokenStore
@@ -100,7 +101,8 @@ class T3kViewModel(app: Application) : AndroidViewModel(app) {
         popToPlayer()
         mainTab = tab
         if (tab == MainTab.BROWSE && signedIn) {
-            if (tones.isEmpty() && !listLoading) refreshList()
+            if (gearFilter != null) { gearFilter = null; refreshList() }
+            else if (tones.isEmpty() && !listLoading) refreshList()
             loadUser()
         }
     }
@@ -156,12 +158,33 @@ class T3kViewModel(app: Application) : AndroidViewModel(app) {
     /** Entry point from a signal-chain block: "add or change the tone in this slot". */
     fun openBrowser(target: BlockTarget) {
         if (signedIn) {
-            push(Screen.Library(target))
-            refreshList()
             loadUser()
+            if (T3kConfig.FULL_CATALOG_SEARCH && target.kind != com.bcova.namplayer.t3k.BlockKind.ANY) {
+                // Choosing for a block: straight to search, already filtered to that kind (pedals, amps…).
+                openSearch(target)
+            } else {
+                openLibrary(target)
+            }
         } else {
             push(Screen.Partnership(target))
         }
+    }
+
+    /** "Your tones" (favorites, downloads…) filtered to the block's kind. */
+    fun openLibrary(target: BlockTarget) {
+        gearFilter = BlockTarget.gearFor(target.kind)
+        push(Screen.Library(target))
+        refreshList()
+    }
+
+    /** Lists show only this gear type ("pedal", "amp"…); null = all. */
+    var gearFilter by mutableStateOf<String?>(null)
+        private set
+
+    fun selectGear(gear: String?) {
+        if (gear == gearFilter) return
+        gearFilter = gear
+        refreshList()
     }
 
     /** Opens TONE3000 in a browser tab. SELECT_TONE also signs the user in if needed. */
@@ -237,9 +260,8 @@ class T3kViewModel(app: Application) : AndroidViewModel(app) {
             popToPlayer()
             mainTab = MainTab.BROWSE
         } else {
-            val library = Screen.Library(target)
-            if (screen is Screen.Partnership) replaceTop(library)
-            else if (screen !is Screen.Library) push(library)
+            if (screen is Screen.Partnership) back()
+            if (screen !is Screen.Library && screen !is Screen.Search) openBrowser(target)
         }
         if (toneId != null) {
             push(Screen.ToneDetail(toneId, target))
@@ -310,18 +332,20 @@ class T3kViewModel(app: Application) : AndroidViewModel(app) {
     private fun fetchPage() {
         listJob?.cancel()
         val forTab = tab
+        val gear = gearFilter
         listJob = viewModelScope.launch {
             listLoading = true
             listError = null
             try {
                 val newTones = when (forTab) {
-                    LibraryTab.TRENDING -> client.trending()
-                    LibraryTab.LATEST -> client.latest()
+                    LibraryTab.TRENDING -> client.trending(gear)
+                    // "Latest" can't be filtered by TONE3000, so filter it here.
+                    LibraryTab.LATEST -> client.latest().filter { gear == null || it.gear == gear || (gear == "amp" && it.gear == "amp-cab") }
                     else -> {
                         val result = when (forTab) {
-                            LibraryTab.FAVORITES -> client.favorited(page)
-                            LibraryTab.DOWNLOADED -> client.downloaded(page)
-                            else -> client.created(page)
+                            LibraryTab.FAVORITES -> client.favorited(page, gear)
+                            LibraryTab.DOWNLOADED -> client.downloaded(page, gear)
+                            else -> client.created(page, gear)
                         }
                         totalPages = result.totalPages
                         result.data
@@ -470,7 +494,7 @@ class T3kViewModel(app: Application) : AndroidViewModel(app) {
         // Start with filters that fit the block being filled; keep the last search for the same kind.
         if (results.isEmpty() || searchKind != target.kind) {
             searchKind = target.kind
-            updateFilters(SearchFilters(query = filters.query, format = target.kind.format, gears = target.kind.gears))
+            updateFilters(SearchFilters(format = target.kind.format, gears = target.kind.gears))
         }
     }
 

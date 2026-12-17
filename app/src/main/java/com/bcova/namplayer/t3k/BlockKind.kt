@@ -22,10 +22,27 @@ enum class BlockKind(
 /** The chain block a tone is being chosen for. */
 data class BlockTarget(val blockId: Long, val kind: BlockKind) {
     /** Browsing from the Browse tab: the tone goes into a fitting block, chosen when it's loaded. */
-    val isAuto: Boolean get() = blockId < 0
+    val isAuto: Boolean get() = blockId == AUTO_ID
+
+    /** "Add block": the block is only created once a tone is actually loaded. */
+    val isNew: Boolean get() = blockId == NEW_ID
 
     companion object {
-        val AUTO = BlockTarget(-1L, BlockKind.ANY)
+        private const val AUTO_ID = -1L
+        private const val NEW_ID = -2L
+        val AUTO = BlockTarget(AUTO_ID, BlockKind.ANY)
+
+        fun newBlock(kind: BlockKind) = BlockTarget(NEW_ID, kind)
+
+        /** The TONE3000 gear filter for a block kind (null = all gear). */
+        fun gearFor(kind: BlockKind): String? = when (kind) {
+            BlockKind.PEDAL -> "pedal"
+            BlockKind.AMP -> "amp"
+            BlockKind.CAB -> "cab"
+            BlockKind.OUTBOARD -> "outboard"
+            BlockKind.SPACE -> "space"
+            BlockKind.ANY -> null
+        }
 
         /** The kind of block a tone belongs in (amp, pedal, cab…). */
         fun kindFor(tone: Tone): BlockKind = when {

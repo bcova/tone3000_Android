@@ -1,5 +1,8 @@
 package com.bcova.namplayer.ui
 
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.clip
@@ -250,6 +253,27 @@ fun LibraryScreen(target: BlockTarget, vm: T3kViewModel, asTab: Boolean = false)
             ScrollableTabRow(selectedTabIndex = vm.tab.ordinal, edgePadding = 12.dp, containerColor = Studio.Ground, divider = { HorizontalDivider(color = Studio.Line) }) {
                 LibraryTab.entries.forEach { t ->
                     Tab(selected = vm.tab == t, onClick = { vm.selectTab(t) }, text = { Text(t.label) })
+                }
+            }
+            // Gear filter: All · Amps · Pedals · Cabs…
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(null to "All", "amp" to "Amps", "amp-cab" to "Amp + Cab", "pedal" to "Pedals", "cab" to "Cabs",
+                    "outboard" to "Outboard", "space" to "Spaces").forEach { (gear, label) ->
+                    val on = vm.gearFilter == gear
+                    FilterChip(
+                        selected = on,
+                        onClick = { vm.selectGear(gear) },
+                        label = { Text(label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Studio.Amber,
+                            selectedLabelColor = Studio.Ground,
+                            containerColor = Studio.Panel,
+                            labelColor = Studio.Ink,
+                        ),
+                    )
                 }
             }
             LazyColumn(state = listState, modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 4.dp)) {

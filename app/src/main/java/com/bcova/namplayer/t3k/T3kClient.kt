@@ -108,10 +108,17 @@ class T3kClient(private val tokens: TokenStore) {
 
     suspend fun currentUser(): T3kUser = get("/api/v1/user")
 
-    suspend fun favorited(page: Int = 1): Paginated<Tone> = get("/api/v1/tones/favorited?page=$page&page_size=25")
-    suspend fun downloaded(page: Int = 1): Paginated<Tone> = get("/api/v1/tones/downloaded?page=$page&page_size=25")
-    suspend fun created(page: Int = 1): Paginated<Tone> = get("/api/v1/tones/created?page=$page&page_size=25")
-    suspend fun trending(): List<Tone> = get<DataList<Tone>>("/api/v1/tones/trending").data
+    // [gear] narrows a list to one gear type ("pedal", "amp"…); null = everything.
+    suspend fun favorited(page: Int = 1, gear: String? = null): Paginated<Tone> =
+        get("/api/v1/tones/favorited?page=$page&page_size=25${gearParam(gear)}")
+    suspend fun downloaded(page: Int = 1, gear: String? = null): Paginated<Tone> =
+        get("/api/v1/tones/downloaded?page=$page&page_size=25${gearParam(gear)}")
+    suspend fun created(page: Int = 1, gear: String? = null): Paginated<Tone> =
+        get("/api/v1/tones/created?page=$page&page_size=25${gearParam(gear)}")
+    suspend fun trending(gear: String? = null): List<Tone> =
+        get<DataList<Tone>>("/api/v1/tones/trending${gearParam(gear).replaceFirst('&', '?')}").data
+
+    private fun gearParam(gear: String?) = if (gear == null) "" else "&gear=${URLEncoder.encode(gear, "UTF-8")}"
     suspend fun latest(): List<Tone> = get<DataList<Tone>>("/api/v1/tones/latest").data
 
     suspend fun tone(id: String): Tone = get("/api/v1/tones/$id")

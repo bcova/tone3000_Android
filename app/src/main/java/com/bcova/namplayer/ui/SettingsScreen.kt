@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -93,6 +94,7 @@ fun SettingsScreen(
             ShareSection(vm)
             CalibrationSection(vm)
             EqSection(vm)
+            StorageSection(vm)
             PedalSection()
             BackgroundSection()
         }
@@ -257,6 +259,62 @@ private fun EqSection(vm: AmpViewModel) {
             Switch(checked = vm.eqBeforeCab, onCheckedChange = vm::updateEqBeforeCab)
         }
     }
+}
+
+// ---- Tones saved on this phone
+
+@Composable
+private fun StorageSection(vm: AmpViewModel) {
+    var tones by remember { mutableStateOf<List<AmpViewModel.StoredTone>?>(null) }
+    var refresh by remember { mutableIntStateOf(0) }
+    LaunchedEffect(refresh, vm.presets.size) { tones = vm.storedTones() }
+    SettingsCard("Tones saved on this phone") {
+        Hint(
+            "Every tone you load is kept here so presets work offline. Delete the ones you don't use. " +
+                "(Your Downloaded list on TONE3000 can't be changed from apps.)",
+        )
+        val list = tones
+        when {
+            list == null -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            list.isEmpty() -> Text("Nothing saved yet.", style = MaterialTheme.typography.bodyMedium)
+            else -> {
+                Text(
+                    "${list.size} tone${if (list.size == 1) "" else "s"} · ${formatBytes(list.sumOf { it.bytes })}",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                list.forEach { t ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(t.label, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text(
+                                formatBytes(t.bytes) + if (t.usedBy.isEmpty()) " · not used" else " · used by ${t.usedBy.joinToString()}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (t.usedBy.isEmpty()) {
+                            TextButton(onClick = { vm.deleteStoredTones(listOf(t.file)) { refresh++ } }) {
+                                Text("Delete", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                }
+                val unused = list.filter { it.usedBy.isEmpty() }
+                if (unused.size > 1) {
+                    TextButton(onClick = { vm.deleteStoredTones(unused.map { it.file }) { refresh++ } }) {
+                        Text("Delete all ${unused.size} unused", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                Hint("Tones in use: remove them from your rig or presets first.")
+            }
+        }
+    }
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1_000_000 -> "%.1f MB".format(bytes / 1_000_000.0)
+    bytes >= 1_000 -> "${bytes / 1_000} KB"
+    else -> "$bytes B"
 }
 
 // ---- Footswitch / MIDI
