@@ -8,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,9 +53,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Metronome + drum loops, looper, backing tracks. Everything plays through your headphones with the rig. */
+/** Jam tracks + metronome, looper, backing tracks. Everything plays through your headphones with the rig. */
 @Composable
 fun PracticeScreen(amp: AmpViewModel, onBack: (() -> Unit)? = null, vm: PracticeViewModel = viewModel()) {
     Column(Modifier.fillMaxSize()) {
@@ -101,29 +104,46 @@ private fun PracticeCard(title: String, content: @Composable () -> Unit) {
     }
 }
 
-// ---- Metronome / drums
+// ---- Metronome / jam tracks
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RhythmCard(vm: PracticeViewModel) {
-    PracticeCard("Metronome & drums") {
+    val catalog = vm.catalog
+    val current = catalog.groove(vm.groove)
+    PracticeCard("Jam tracks & metronome") {
+        // Tempo, beat lights, and the chord playing now
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${vm.bpm.roundToInt()}", fontSize = 44.sp, fontWeight = FontWeight.Bold)
             Text(" BPM", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
             Spacer(Modifier.weight(1f))
-            // Beat lights
-            val beats = if (vm.style == DrumStyle.CLICK) vm.beatsPerBar else 4
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                repeat(beats.coerceAtMost(8)) { i ->
-                    val lit = vm.beat == i
-                    Box(
-                        Modifier.size(12.dp).clip(CircleShape).background(
-                            when {
-                                lit && i == 0 -> MaterialTheme.colorScheme.tertiary
-                                lit -> MaterialTheme.colorScheme.primary
-                                else -> MaterialTheme.colorScheme.surfaceVariant
-                            },
-                        ),
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (vm.rhythmOn && !vm.isMetronome) {
+                    val bars = catalog.effectiveProgression(vm.progression, vm.groove).bars
+                    Text(
+                        when {
+                            vm.bar < 0 -> "Count-in…"
+                            else -> "${vm.chord}  ·  bar ${vm.bar + 1}/$bars"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
                     )
+                }
+                val beats = if (vm.isMetronome) vm.beatsPerBar else 4
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    repeat(beats.coerceAtMost(8)) { i ->
+                        val lit = vm.beat == i
+                        Box(
+                            Modifier.size(12.dp).clip(CircleShape).background(
+                                when {
+                                    lit && i == 0 -> MaterialTheme.colorScheme.tertiary
+                                    lit -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.surfaceVariant
+                                },
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -141,12 +161,16 @@ private fun RhythmCard(vm: PracticeViewModel) {
             ) { Text(if (vm.rhythmOn) "Stop" else "Play", fontWeight = FontWeight.Bold) }
             OutlinedButton(onClick = vm::tapTempo, modifier = Modifier.weight(1f).height(52.dp)) { Text("Tap tempo") }
         }
+
+        // 1) Style
+        SectionLabel("Style")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DrumStyle.entries.forEach { s ->
-                FilterChip(selected = vm.style == s, onClick = { vm.updateStyle(s) }, label = { Text(s.label) })
+            catalog.groups.forEach { group ->
+                FilterChip(selected = current.group == group, onClick = { vm.selectGroup(group) }, label = { Text(group) })
             }
         }
-        if (vm.style == DrumStyle.CLICK) {
+
+        if (vm.isMetronome) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Beats per bar", modifier = Modifier.weight(1f))
                 OutlinedButton(onClick = { vm.updateBeats(vm.beatsPerBar - 1) }) { Text("−") }
@@ -154,14 +178,88 @@ private fun RhythmCard(vm: PracticeViewModel) {
                 OutlinedButton(onClick = { vm.updateBeats(vm.beatsPerBar + 1) }) { Text("+") }
             }
         } else {
-            Text("Drum grooves are in 4/4.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // 2) Groove within the style
+            SectionLabel("Groove")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                catalog.groovesIn(current.group).forEach { g ->
+                    FilterChip(selected = vm.groove == g.index, onClick = { vm.updateGroove(g.index) }, label = { Text(g.name) })
+                }
+            }
+            if (abs(vm.bpm - current.bpm) >= 10) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${current.name} feels best around ${current.bpm} BPM.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = vm::useSuggestedBpm) { Text("Use ${current.bpm}") }
+                }
+            }
+
+            // 3) Key and chords
+            SectionLabel("Key")
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                catalog.keys.forEachIndexed { i, name ->
+                    FilterChip(selected = vm.key == i, onClick = { vm.updateKey(i) }, label = { Text(name) })
+                }
+            }
+            SectionLabel("Chords")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                catalog.progressions.forEach { p ->
+                    val label = if (p.index == 0) "Match the groove (${catalog.progressions.getOrNull(current.progression)?.name ?: ""})" else p.name
+                    FilterChip(selected = vm.progression == p.index, onClick = { vm.updateProgression(p.index) }, label = { Text(label) })
+                }
+            }
+
+            // 4) Song parts
+            SectionLabel("Song part")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FilterChip(selected = !vm.chorus, onClick = { if (vm.chorus) vm.toggleChorus() }, label = { Text("Verse") })
+                FilterChip(selected = vm.chorus, onClick = { if (!vm.chorus) vm.toggleChorus() }, label = { Text("Chorus") })
+                Spacer(Modifier.weight(1f))
+                OutlinedButton(onClick = vm::fill, enabled = vm.rhythmOn) { Text("Drum fill") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Auto fill", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(80.dp))
+                listOf(0 to "Off", 4 to "Every 4 bars", 8 to "Every 8").forEach { (bars, label) ->
+                    FilterChip(selected = vm.autoFill == bars, onClick = { vm.updateAutoFill(bars) }, label = { Text(label) })
+                }
+            }
+            SwitchRow("Count-in (one bar of sticks)", vm.countIn, vm::toggleCountIn)
+            SwitchRow("Human feel (tiny timing and volume changes)", vm.humanize, vm::toggleHumanize)
+
+            // 5) Mix
+            SectionLabel("Mix")
+            VolumeRow("Drums", vm.drumMix, 0f..1.5f) { vm.updateMix(drums = it) }
+            VolumeRow("Bass", vm.bassMix, 0f..1.5f) { vm.updateMix(bass = it) }
+            VolumeRow("Keys", vm.keysMix, 0f..1.5f) { vm.updateMix(keys = it) }
         }
-        VolumeRow("Volume", vm.rhythmVolume, 0f..1.5f, vm::updateRhythmVolume)
+        VolumeRow(if (vm.isMetronome) "Volume" else "Master", vm.rhythmVolume, 0f..1.5f, vm::updateRhythmVolume)
         Text(
-            "The plain click isn't included in recordings; drum grooves are.",
+            if (vm.isMetronome) "The plain click isn't included in recordings."
+            else "Jam tracks are included in recordings and loops. Footswitches can trigger fills and verse/chorus (Settings).",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text.uppercase(),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 4.dp),
+    )
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onToggle: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onToggle), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = { onToggle() })
     }
 }
 

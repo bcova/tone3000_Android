@@ -159,21 +159,64 @@ JNIEXPORT void JNICALL JNI_FN(setSharedMode)(JNIEnv*, jobject, jboolean shared)
   engine().setSharedMode(shared == JNI_TRUE);
 }
 
-// ---- Metronome / drums
-JNIEXPORT void JNICALL JNI_FN(setRhythm)(JNIEnv*, jobject, jboolean playing, jfloat bpm, jint style, jint beatsPerBar,
-                                         jfloat volume)
+// ---- Metronome / jam tracks
+JNIEXPORT void JNICALL JNI_FN(setJam)(JNIEnv*, jobject, jboolean playing, jfloat bpm, jint groove, jint beatsPerBar,
+                                      jint key, jint progression, jboolean chorus, jint autoFill, jboolean countIn,
+                                      jboolean humanize, jfloat volume, jfloat drums, jfloat bass, jfloat keys)
 {
-  auto& r = engine().core().rhythm();
-  r.setBpm(bpm);
-  r.setStyle(static_cast<ampengine::RhythmStyle>(style));
-  r.setBeatsPerBar(beatsPerBar);
-  r.setVolume(volume);
-  r.setPlaying(playing == JNI_TRUE);
+  auto& j = engine().core().jam();
+  j.setBpm(bpm);
+  j.setGroove(groove);
+  j.setBeatsPerBar(beatsPerBar);
+  j.setKey(key);
+  j.setProgression(progression);
+  j.setAutoFill(autoFill);
+  j.setCountIn(countIn == JNI_TRUE);
+  j.setHumanize(humanize == JNI_TRUE);
+  j.setVolume(volume);
+  j.setMix(drums, bass, keys);
+  j.setChorus(chorus == JNI_TRUE);
+  j.setPlaying(playing == JNI_TRUE);
 }
 
-JNIEXPORT jint JNICALL JNI_FN(rhythmBeat)(JNIEnv*, jobject)
+JNIEXPORT void JNICALL JNI_FN(jamFill)(JNIEnv*, jobject)
 {
-  return engine().core().rhythm().currentBeat();
+  engine().core().jam().fill();
+}
+
+/** [beat, bar] — beat -1 when stopped, bar -1 while counting in. */
+JNIEXPORT jintArray JNICALL JNI_FN(jamPosition)(JNIEnv* env, jobject)
+{
+  auto& j = engine().core().jam();
+  const jint values[2] = {j.currentBeat(), j.currentBar()};
+  jintArray out = env->NewIntArray(2);
+  env->SetIntArrayRegion(out, 0, 2, values);
+  return out;
+}
+
+JNIEXPORT jstring JNICALL JNI_FN(jamChord)(JNIEnv* env, jobject)
+{
+  return env->NewStringUTF(engine().core().jam().currentChord().c_str());
+}
+
+/**
+ * The groove and progression menus, one per line:
+ *   G|group name|groove name|suggested bpm|suggested progression
+ *   P|progression name|bars
+ *   K|key name
+ */
+JNIEXPORT jstring JNICALL JNI_FN(jamCatalog)(JNIEnv* env, jobject)
+{
+  using ampengine::Jam;
+  std::string out;
+  for (int g = 0; g < Jam::grooveCount(); ++g)
+    out += std::string("G|") + Jam::groupName(Jam::grooveGroup(g)) + "|" + Jam::grooveName(g) + "|" +
+           std::to_string(Jam::grooveBpm(g)) + "|" + std::to_string(Jam::grooveProgression(g)) + "\n";
+  for (int p = 0; p < Jam::progressionCount(); ++p)
+    out += std::string("P|") + Jam::progressionName(p) + "|" + std::to_string(Jam::progressionBars(p)) + "\n";
+  for (int k = 0; k < 12; ++k)
+    out += std::string("K|") + Jam::keyName(k) + "\n";
+  return env->NewStringUTF(out.c_str());
 }
 
 // ---- Looper

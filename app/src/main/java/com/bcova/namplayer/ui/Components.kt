@@ -4,6 +4,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -242,10 +248,16 @@ fun Knob(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     size: Dp = 56.dp,
+    /** Second line under the value (e.g. "+8 dB"); every knob reserves the space so rows line up. */
+    detailText: String = "",
+    /** Double-tap the knob to jump back here. null = no reset. */
+    defaultValue: Float? = null,
 ) {
     val span = range.endInclusive - range.start
     val fraction = ((value - range.start) / span).coerceIn(0f, 1f)
     val latest by rememberUpdatedState(value)
+    val change by rememberUpdatedState(onChange)
+    val haptics = LocalHapticFeedback.current
     Column(
         modifier
             .semantics(mergeDescendants = true) {
@@ -253,20 +265,30 @@ fun Knob(
                 stateDescription = valueText
                 progressBarRangeInfo = ProgressBarRangeInfo(value, range)
                 setProgress { v -> onChange(v.coerceIn(range.start, range.endInclusive)); true }
+                if (defaultValue != null) {
+                    customActions = listOf(CustomAccessibilityAction("Reset $label") { onChange(defaultValue); true })
+                }
             }
             .alpha(if (enabled) 1f else 0.45f),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Canvas(
             Modifier
                 .size(size)
                 .pointerInput(range) {
                     // A full turn is about 200 px of dragging.
-                    detectDragGestures { change, drag ->
-                        change.consume()
+                    detectDragGestures { pointer, drag ->
+                        pointer.consume()
                         val delta = (drag.x - drag.y) / 200f * span
-                        onChange((latest + delta).coerceIn(range.start, range.endInclusive))
+                        change((latest + delta).coerceIn(range.start, range.endInclusive))
+                    }
+                }
+                .pointerInput(defaultValue) {
+                    if (defaultValue != null) {
+                        detectTapGestures(onDoubleTap = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            change(defaultValue)
+                        })
                     }
                 },
         ) {
@@ -288,8 +310,33 @@ fun Knob(
                 cap = StrokeCap.Round,
             )
         }
-        Text(label, style = MaterialTheme.typography.labelMedium, color = Color(0xFFC9C9CE))
-        Text(valueText, style = MaterialTheme.typography.labelSmall, color = Studio.Muted)
+        Spacer(Modifier.height(6.dp))
+        // Fixed one-line slots, centered, so every knob in a row lines up whatever its text.
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = Color(0xFFC9C9CE),
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            valueText,
+            style = MaterialTheme.typography.labelMedium,
+            color = Studio.Ink,
+            maxLines = 1,
+            overflow = TextOverflow.Clip,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            detailText,
+            style = MaterialTheme.typography.labelSmall,
+            color = Studio.Muted,
+            maxLines = 1,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

@@ -26,8 +26,10 @@ enum class PedalAction(val label: String) {
     LOOPER("Looper: record / play / overdub"),
     LOOPER_STOP("Looper: stop / play"),
     LOOPER_UNDO("Looper: undo"),
-    METRONOME("Metronome / drums on/off"),
+    METRONOME("Metronome / jam on/off"),
     TRACK("Backing track play/pause"),
+    JAM_FILL("Jam: drum fill"),
+    JAM_SECTION("Jam: verse / chorus"),
 }
 
 /**

@@ -37,7 +37,7 @@
 #include "Effects.h"
 #include "Looper.h"
 #include "Recorder.h"
-#include "Rhythm.h"
+#include "Jam.h"
 #include "TrackPlayer.h"
 #include "Tuner.h"
 
@@ -113,7 +113,7 @@ public:
 
   Recorder& recorder() { return mRecorder; }
   // Practice tools, mixed into the output after the rig.
-  Rhythm& rhythm() { return mRhythm; }
+  Jam& jam() { return mJam; }
   Looper& looper() { return mLooper; }
   TrackPlayer& track() { return mTrack; }
 
@@ -210,7 +210,7 @@ private:
   std::atomic<bool> mCalibrate{false};
   std::atomic<float> mInterfaceDbu{12.0f};
   Recorder mRecorder;
-  Rhythm mRhythm;
+  Jam mJam;
   Looper mLooper;
   TrackPlayer mTrack;
   std::vector<float> mMixL, mMixR; // audio-thread scratch for the final mix

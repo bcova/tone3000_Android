@@ -17,6 +17,7 @@ find_package(Threads REQUIRED)
 add_executable(engine_test
   engine_test.cpp
   ${REPO_ROOT}/app/src/main/cpp/engine/EngineCore.cpp
+  ${REPO_ROOT}/app/src/main/cpp/engine/Jam.cpp
   ${REPO_ROOT}/app/src/main/cpp/engine/Recorder.cpp
   ${REPO_ROOT}/app/src/main/cpp/engine/TrackPlayer.cpp
 )

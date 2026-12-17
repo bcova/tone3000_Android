@@ -630,7 +630,7 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
             PedalAction.RECORD -> toggleRecording()
             PedalAction.GATE -> toggleGate(!gateEnabled)
             PedalAction.TUNER, PedalAction.LOOPER, PedalAction.LOOPER_STOP, PedalAction.LOOPER_UNDO,
-            PedalAction.METRONOME, PedalAction.TRACK,
+            PedalAction.METRONOME, PedalAction.TRACK, PedalAction.JAM_FILL, PedalAction.JAM_SECTION,
             -> Unit // handled by the screen (AppRoot) / PracticeViewModel
             else -> {
                 val index = action.ordinal - PedalAction.BLOCK_1.ordinal

@@ -248,12 +248,20 @@ fun RigScreen(vm: AmpViewModel, onBrowse: (BlockTarget) -> Unit, onTuner: () -> 
                 else Text("Hold a block and drag to reorder. Usual order: pedals → amp → cab → outboard → space.", style = MaterialTheme.typography.bodySmall, color = Studio.Muted)
             }
 
-            // ---- Knobs
+            // ---- Knobs: tone (EQ) on top, levels below. Every knob has the same text slots so they line up.
             Column(
                 Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(Studio.Panel)
-                    .border(1.dp, Studio.Line, MaterialTheme.shapes.large).padding(vertical = 14.dp, horizontal = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .border(1.dp, Studio.Line, MaterialTheme.shapes.large).padding(vertical = 10.dp, horizontal = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                KnobGroupHeader("Tone") { TextButton(onClick = vm::resetEq) { Text("Reset EQ") } }
+                Row(Modifier.fillMaxWidth()) {
+                    EqKnob("Bass", vm.bass, vm.eqEnabled, Modifier.weight(1f)) { vm.setEqKnobs(bass = it) }
+                    EqKnob("Middle", vm.middle, vm.eqEnabled, Modifier.weight(1f)) { vm.setEqKnobs(middle = it) }
+                    EqKnob("Treble", vm.treble, vm.eqEnabled, Modifier.weight(1f)) { vm.setEqKnobs(treble = it) }
+                }
+                HorizontalDivider(color = Studio.Line, modifier = Modifier.padding(horizontal = 8.dp))
+                KnobGroupHeader("Levels")
                 Row(Modifier.fillMaxWidth()) {
                     Knob(
                         "Gate",
@@ -265,16 +273,19 @@ fun RigScreen(vm: AmpViewModel, onBrowse: (BlockTarget) -> Unit, onTuner: () -> 
                             else { vm.setGateThreshold(v.roundToInt().toFloat()); if (!vm.gateEnabled) vm.toggleGate(true) }
                         },
                         modifier = Modifier.weight(1f),
+                        detailText = if (vm.gateEnabled) "threshold" else "",
+                        defaultValue = -100f, // off
                     )
-                    EqKnob("Bass", vm.bass, vm.eqEnabled, Modifier.weight(1f)) { vm.setEqKnobs(bass = it) }
-                    EqKnob("Middle", vm.middle, vm.eqEnabled, Modifier.weight(1f)) { vm.setEqKnobs(middle = it) }
+                    Knob(
+                        "Input", vm.inputGainDb, -20f..20f, signedDb(vm.inputGainDb), { vm.setInputGain(it.roundToInt().toFloat()) },
+                        Modifier.weight(1f), detailText = "into the chain", defaultValue = 0f,
+                    )
+                    Knob(
+                        "Volume", vm.outputGainDb, -40f..12f, signedDb(vm.outputGainDb), { vm.setOutputGain(it.roundToInt().toFloat()) },
+                        Modifier.weight(1f), detailText = "output", defaultValue = -6f,
+                    )
                 }
-                Row(Modifier.fillMaxWidth()) {
-                    EqKnob("Treble", vm.treble, vm.eqEnabled, Modifier.weight(1f)) { vm.setEqKnobs(treble = it) }
-                    Knob("Input", vm.inputGainDb, -20f..20f, signedDb(vm.inputGainDb), { vm.setInputGain(it.roundToInt().toFloat()) }, Modifier.weight(1f))
-                    Knob("Volume", vm.outputGainDb, -40f..12f, signedDb(vm.outputGainDb), { vm.setOutputGain(it.roundToInt().toFloat()) }, Modifier.weight(1f))
-                }
-                HorizontalDivider(color = Studio.Line)
+                HorizontalDivider(color = Studio.Line, modifier = Modifier.padding(horizontal = 8.dp))
                 Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Match capture loudness", style = MaterialTheme.typography.bodyMedium)
@@ -282,10 +293,12 @@ fun RigScreen(vm: AmpViewModel, onBrowse: (BlockTarget) -> Unit, onTuner: () -> 
                     }
                     StudioSwitch(vm.normalize, vm::setNormalizeEnabled, "Match capture loudness")
                 }
-                Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Drag a knob up or down to turn it.", style = MaterialTheme.typography.bodySmall, color = Studio.Muted, modifier = Modifier.weight(1f))
-                    TextButton(onClick = vm::resetEq) { Text("Reset EQ") }
-                }
+                Text(
+                    "Drag a knob up or down to turn it. Double-tap a knob to reset it.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Studio.Muted,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
             }
             Text(
                 "Use a USB audio interface and headphones. The phone's speaker and mic will feed back.",
@@ -331,18 +344,30 @@ fun RigScreen(vm: AmpViewModel, onBrowse: (BlockTarget) -> Unit, onTuner: () -> 
 
 private fun signedDb(db: Float) = "${if (db > 0) "+" else ""}${db.roundToInt()} dB"
 
+/** "TONE" / "LEVELS" label over a row of knobs, with an optional action on the right. */
+@Composable
+private fun KnobGroupHeader(title: String, action: @Composable () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp).height(36.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title.uppercase(), style = MaterialTheme.typography.labelMedium, color = Studio.Muted, modifier = Modifier.weight(1f))
+        action()
+    }
+}
+
 @Composable
 private fun EqKnob(label: String, value: Float, enabled: Boolean, modifier: Modifier, onChange: (Float) -> Unit) {
     // Same dB-per-step as the engine's tone stack (bass 4, middle 3, treble 2); 5 = flat.
     val perStep = when (label) { "Bass" -> 4f; "Middle" -> 3f; else -> 2f }
+    val db = (value - 5f) * perStep
     Knob(
         label,
         value,
         0f..10f,
-        "%.1f".format(value) + if (value == 5f) "" else " (%+.0f dB)".format((value - 5f) * perStep),
+        "%.1f".format(value),
         onChange = { v -> onChange(if (abs(v - 5f) < 0.15f) 5f else (v * 10).roundToInt() / 10f) },
         modifier = modifier,
         enabled = enabled,
+        detailText = if (value == 5f) "flat" else "%+.0f dB".format(db),
+        defaultValue = 5f,
     )
 }
 

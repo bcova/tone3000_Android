@@ -56,10 +56,22 @@ object NativeAudio {
     external fun setSharedMode(shared: Boolean)
 
     // ---- Practice tools
-    /** style: 0 click, 1 rock, 2 funk, 3 shuffle, 4 half-time, 5 ballad, 6 metal. */
-    external fun setRhythm(playing: Boolean, bpm: Float, style: Int, beatsPerBar: Int, volume: Float)
-    /** Current beat (0-based), -1 when stopped. */
-    external fun rhythmBeat(): Int
+    /**
+     * Metronome and jam tracks. groove: index into [jamCatalog] (0 = plain click);
+     * key: 0 = C … 11 = B; progression: 0 = match the groove; autoFill: every N bars (0 = off).
+     */
+    external fun setJam(
+        playing: Boolean, bpm: Float, groove: Int, beatsPerBar: Int, key: Int, progression: Int, chorus: Boolean,
+        autoFill: Int, countIn: Boolean, humanize: Boolean, volume: Float, drums: Float, bass: Float, keys: Float,
+    )
+    /** Play a drum fill (this bar if there's time, else the next). */
+    external fun jamFill()
+    /** [beat, bar]: beat -1 when stopped; bar -1 while counting in. */
+    external fun jamPosition(): IntArray
+    /** The chord playing now, e.g. "A7" ("" when none). */
+    external fun jamChord(): String
+    /** Groove / progression / key names, one per line (see JamCatalog.parse). */
+    external fun jamCatalog(): String
 
     external fun looperPrepare()
     /** 1 press, 2 stop/play, 3 undo, 4 clear. */

@@ -70,7 +70,7 @@ EngineCore::EngineCore(double sampleRate)
 , mGateGains(kMaxFrames, 1.0f)
 , mTunerRing(new std::atomic<float>[kTunerRing]())
 , mRecorder(sampleRate)
-, mRhythm(sampleRate)
+, mJam(sampleRate)
 , mLooper(sampleRate)
 , mTrack(sampleRate)
 , mMixL(kMaxFrames, 0.0f)
@@ -434,12 +434,12 @@ void EngineCore::process(const float* in, float* outLeft, float* outRight, int n
     float* mixR = mMixR.data();
     std::copy_n(bufL, n, mixL);
     std::copy_n(bufR, n, mixR);
-    mLooper.setBarSamples(mRhythm.playing() ? mRhythm.barSamples() : 0.0);
+    mLooper.setBarSamples(mJam.playing() ? mJam.barSamples() : 0.0);
     mLooper.process(bufL, bufR, mixL, mixR, n);
     mTrack.render(mixL, mixR, n);
-    const bool clickOnly = mRhythm.style() == RhythmStyle::Click;
+    const bool clickOnly = mJam.clickMode();
     if (!clickOnly)
-      mRhythm.render(mixL, mixR, n); // drum loops are part of recordings
+      mJam.render(mixL, mixR, n); // jam tracks are part of recordings
 
     for (int i = 0; i < n; ++i)
     {
@@ -448,7 +448,7 @@ void EngineCore::process(const float* in, float* outLeft, float* outRight, int n
     }
     mRecorder.push(outLeft + offset, outRight + offset, n);
 
-    if (clickOnly && mRhythm.render(outLeft + offset, outRight + offset, n)) // the click isn't recorded
+    if (clickOnly && mJam.render(outLeft + offset, outRight + offset, n)) // the click isn't recorded
     {
       for (int i = 0; i < n; ++i)
       {

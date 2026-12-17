@@ -520,8 +520,8 @@ int main()
     // --- Metronome: 120 bpm for 2 s = 4 clicks; the click is not recorded.
     {
       EngineCore core(kRate);
-      core.rhythm().setBpm(120);
-      core.rhythm().setPlaying(true);
+      core.jam().setBpm(120);
+      core.jam().setPlaying(true);
       const fs::path wav = tmp / "click.wav";
       core.recorder().start(wav.string());
       run(core, silence, 2 * sec);
@@ -550,13 +550,14 @@ int main()
     // --- Drum loop sounds and is recorded.
     {
       EngineCore core(kRate);
-      core.rhythm().setStyle(ampengine::RhythmStyle::Rock);
-      core.rhythm().setPlaying(true);
+      core.jam().setGroove(1);
+      core.jam().setCountIn(false);
+      core.jam().setPlaying(true);
       run(core, silence, sec);
       float peak = 0;
       for (int i = 0; i < sec; ++i)
         peak = std::max(peak, std::fabs(L[i]));
-      CHECK(peak > 0.1f && peak <= 1.0f, "rock drum loop plays");
+      CHECK(peak > 0.1f && peak <= 1.0f, "rock jam track plays");
     }
     // --- Looper: record 0.5 s, then it repeats; overdub; undo restores.
     {
@@ -601,9 +602,9 @@ int main()
     {
       EngineCore core(kRate);
       core.looper().prepare();
-      core.rhythm().setBpm(120);
-      core.rhythm().setVolume(0);
-      core.rhythm().setPlaying(true);
+      core.jam().setBpm(120);
+      core.jam().setVolume(0);
+      core.jam().setPlaying(true);
       core.looper().command(ampengine::Looper::Command::Press);
       run(core, silence, static_cast<int>(1.7 * kRate));
       core.looper().command(ampengine::Looper::Command::Press);
@@ -655,6 +656,146 @@ int main()
       CHECK(!track.playing(), "stops at the end");
       track.close();
       CHECK(!track.loaded(), "closed");
+    }
+  }
+
+  std::printf("12) Jam tracks: catalog, timing, bass follows the chords, every groove\n");
+  {
+    using ampengine::Jam;
+    const std::string catalog = Jam::validateCatalog();
+    if (!catalog.empty())
+      std::printf("   catalog problem: %s\n", catalog.c_str());
+    CHECK(catalog.empty(), "every groove pattern and progression is well formed");
+    CHECK(Jam::grooveCount() >= 20, "at least 19 grooves + metronome");
+    CHECK(Jam::chordName(9, 3, 0) == "A7" && Jam::chordName(9, 3, 1) == "D7" && Jam::chordName(9, 3, 8) == "E7",
+          "12-bar blues in A: A7, D7 … E7");
+    CHECK(Jam::chordName(4, 8, 1) == "C", "minor rock in E: bar 2 is C");
+
+    const int sec = static_cast<int>(kRate);
+    const int total = 30 * sec;
+    std::vector<float> L(total), R(total);
+    auto render = [&](Jam& jam, int frames) {
+      std::fill(L.begin(), L.begin() + frames, 0.0f);
+      std::fill(R.begin(), R.begin() + frames, 0.0f);
+      for (int pos = 0; pos < frames; pos += 256)
+        jam.render(L.data() + pos, R.data() + pos, std::min(256, frames - pos));
+    };
+
+    // --- Count-in, then bars move through the progression on time (120 bpm: 1 bar = 2 s).
+    {
+      Jam jam(kRate);
+      jam.setGroove(1);
+      jam.setBpm(120);
+      jam.setProgression(3); // 12-bar blues
+      jam.setPlaying(true);
+      render(jam, sec);
+      CHECK(jam.currentBar() == -1, "first bar is the count-in");
+      render(jam, static_cast<int>(1.5 * sec)); // t = 2.5 s
+      CHECK(jam.currentBar() == 0, "progression starts after one count-in bar");
+      render(jam, 4 * sec); // t = 6.5 s
+      CHECK(jam.currentBar() == 2, "bar 3 at 6.5 s");
+      CHECK(std::fabs(jam.barSamples() - 2.0 * kRate) < 1.0, "bar length 2 s at 120 bpm");
+    }
+
+    // --- The bass plays the root of each bar's chord (12-bar blues in A).
+    {
+      Jam jam(kRate);
+      jam.setGroove(1); // straight rock: roots in the first half of each bar
+      jam.setBpm(120);
+      jam.setKey(9);
+      jam.setProgression(3);
+      jam.setCountIn(false);
+      jam.setHumanize(false);
+      jam.setMix(0.0f, 1.0f, 0.0f); // bass only
+      jam.setPlaying(true);
+      render(jam, 18 * sec);
+      auto pitchOfBar = [&](int bar) {
+        const int from = bar * 2 * sec + sec / 10; // skip the pluck
+        return ampengine::detectPitch(L.data() + from, sec / 2, kRate, 30.0f, 200.0f).hz;
+      };
+      const float a = pitchOfBar(0), d = pitchOfBar(1), e = pitchOfBar(8);
+      std::printf("   bass: bar 1 %.1f Hz (A1 55.0), bar 2 %.1f Hz (D2 73.4), bar 9 %.1f Hz (E1 41.2)\n", a, d, e);
+      CHECK(std::fabs(a - 55.0f) < 1.5f, "bar 1 bass is A");
+      CHECK(std::fabs(d - 73.4f) < 2.0f, "bar 2 bass is D");
+      CHECK(std::fabs(e - 41.2f) < 1.2f, "bar 9 bass is E");
+    }
+
+    // --- Fills: on request, and automatically every 4 bars.
+    {
+      Jam jam(kRate);
+      jam.setGroove(2);
+      jam.setBpm(120);
+      jam.setCountIn(false);
+      jam.setAutoFill(4);
+      jam.setPlaying(true);
+      render(jam, 8 * sec + sec / 2); // 4 bars and a bit: one auto fill (bar 4)
+      CHECK(jam.fillsPlayed() == 1, "auto fill in bar 4");
+      jam.fill();
+      render(jam, 2 * sec);
+      CHECK(jam.fillsPlayed() == 2, "requested fill plays");
+    }
+
+    // --- Every groove, verse and chorus, with fills: sounds, stays finite and within ±1.
+    {
+      bool ok = true;
+      for (int g = 0; g < Jam::grooveCount(); ++g)
+      {
+        Jam jam(kRate);
+        jam.setGroove(g);
+        jam.setBpm(static_cast<float>(Jam::grooveBpm(g)));
+        jam.setAutoFill(2);
+        jam.setVolume(1.0f);
+        jam.setMix(1.2f, 1.2f, 1.2f);
+        jam.setPlaying(true);
+        const int frames = static_cast<int>(6 * 4 * 60.0 / Jam::grooveBpm(g) * kRate); // 6 bars
+        render(jam, frames / 2);
+        float peak = 0;
+        bool finite = true;
+        for (int i = 0; i < frames / 2; ++i)
+        {
+          finite = finite && std::isfinite(L[i]) && std::isfinite(R[i]);
+          peak = std::max(peak, std::max(std::fabs(L[i]), std::fabs(R[i])));
+        }
+        jam.setChorus(true);
+        render(jam, frames / 2);
+        for (int i = 0; i < frames / 2; ++i)
+        {
+          finite = finite && std::isfinite(L[i]) && std::isfinite(R[i]);
+          peak = std::max(peak, std::max(std::fabs(L[i]), std::fabs(R[i])));
+        }
+        if (!finite || peak < 0.05f || peak > 1.0f)
+        {
+          std::printf("   groove %d (%s): peak %.3f finite %d\n", g, Jam::grooveName(g), peak, finite ? 1 : 0);
+          ok = false;
+        }
+      }
+      CHECK(ok, "all grooves play cleanly (verse, chorus, fills)");
+    }
+
+    // --- Stopping lets the band ring out, then goes silent.
+    {
+      Jam jam(kRate);
+      jam.setGroove(13);
+      jam.setCountIn(false);
+      jam.setPlaying(true);
+      render(jam, sec);
+      jam.setPlaying(false);
+      render(jam, 12 * sec); // a crash cymbal rings for several seconds
+      CHECK(!jam.render(L.data(), R.data(), 256), "silent after stopping");
+    }
+
+    // --- Rough CPU cost: a groove with everything playing.
+    {
+      Jam jam(kRate);
+      jam.setGroove(11);
+      jam.setCountIn(false);
+      jam.setChorus(true);
+      jam.setPlaying(true);
+      const auto t0 = std::chrono::steady_clock::now();
+      render(jam, 20 * sec);
+      const double used = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      std::printf("   20 s of jam rendered in %.1f ms (%.2f%% of real time)\n", used * 1000, used / 20 * 100);
+      CHECK(used < 1.0, "jam is cheap enough for real time");
     }
   }
 
