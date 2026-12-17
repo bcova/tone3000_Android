@@ -52,6 +52,58 @@ class T3kClient(private val tokens: TokenStore) {
 
     fun signOut() = tokens.clearTokens()
 
+    // ---- Sign in with a code (no browser redirect needed; see https://www.tone3000.com/api#device-authorization)
+
+    suspend fun startDeviceSignIn(): DeviceCode =
+        postForm("/api/v1/oauth/device_authorization", mapOf("client_id" to T3kConfig.CLIENT_ID))
+
+    /**
+     * Asks once whether the user has entered the code yet. Returns null when signed in (tokens
+     * saved), else TONE3000's answer: "authorization_pending", "slow_down", "access_denied",
+     * "expired_token" or another error code.
+     */
+    suspend fun pollDeviceSignIn(deviceCode: String): String? = withContext(Dispatchers.IO) {
+        val (status, body) = postFormRaw(
+            "/api/v1/oauth/token",
+            mapOf(
+                "grant_type" to "urn:ietf:params:oauth:grant-type:device_code",
+                "device_code" to deviceCode,
+                "client_id" to T3kConfig.CLIENT_ID,
+            ),
+        )
+        if (status in 200..299) {
+            tokens.save(decode<Session>(body))
+            null
+        } else {
+            runCatching { json.decodeFromString<OAuthError>(body).error }.getOrNull() ?: "http_$status"
+        }
+    }
+
+    private fun postFormRaw(path: String, form: Map<String, String>): Pair<Int, String> {
+        val conn = (URL(T3kConfig.BASE_URL + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = TIMEOUT_MS
+            readTimeout = TIMEOUT_MS
+            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            setRequestProperty("Accept", "application/json")
+        }
+        try {
+            val body = form.entries.joinToString("&") { (k, v) ->
+                "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
+            }
+            conn.outputStream.use { it.write(body.toByteArray()) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            return code to (stream?.bufferedReader()?.use { it.readText() } ?: "")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    @kotlinx.serialization.Serializable
+    private data class OAuthError(val error: String? = null)
+
     // ---- Endpoints
 
     suspend fun currentUser(): T3kUser = get("/api/v1/user")

@@ -1,5 +1,10 @@
 package com.bcova.namplayer.ui
 
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.clickable
@@ -97,18 +102,54 @@ fun PartnershipScreen(target: BlockTarget, vm: T3kViewModel, asTab: Boolean = fa
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.weight(1f))
-        // TONE3000 design rule 3: sign in through TONE3000's own flow (email + 6-digit code).
-        Button(
-            onClick = { vm.launchTone3000(context, AuthPurpose.SELECT_TONE, target) },
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-        ) { Text("Continue", fontWeight = FontWeight.Bold) }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "You'll sign in with your TONE3000 account in a secure browser tab.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
+        val code = vm.deviceCode
+        if (code != null) {
+            // Sign in with a code: enter it on TONE3000's activate page; this screen updates by itself.
+            Column(
+                Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(Studio.Panel)
+                    .border(1.dp, Studio.Line, MaterialTheme.shapes.large).padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("YOUR CODE", style = SectionLabel)
+                Text(code.userCode, fontFamily = GroteskFamily, fontWeight = FontWeight.Bold, fontSize = 40.sp, letterSpacing = 0.06.em)
+                Text(
+                    "Enter it at tone3000.com/activate (on this phone or any computer). Ampfield signs in by itself.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Studio.Muted,
+                    textAlign = TextAlign.Center,
+                )
+                Button(
+                    onClick = {
+                        val url = code.verificationUriComplete ?: code.verificationUri
+                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                ) { Text("Open tone3000.com/activate", fontWeight = FontWeight.Bold) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Text("  Waiting for you to enter the code…", style = MaterialTheme.typography.bodySmall, color = Studio.Muted)
+                }
+                TextButton(onClick = vm::cancelCodeSignIn) { Text("Cancel") }
+            }
+        } else {
+            // TONE3000 design rule 3: sign in through TONE3000's own page (email + 6-digit code).
+            // A plain sign-in: it returns to Ampfield as soon as you're signed in.
+            Button(
+                onClick = { vm.launchTone3000(context, AuthPurpose.SIGN_IN, target) },
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+            ) { Text("Continue", fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "You'll sign in with your TONE3000 account in a secure browser tab, then come right back here.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            TextButton(onClick = { vm.startCodeSignIn(target) }, enabled = !vm.deviceStarting) {
+                Text(if (vm.deviceStarting) "Getting a code…" else "Didn't come back? Sign in with a code instead")
+            }
+        }
     }
 }
 

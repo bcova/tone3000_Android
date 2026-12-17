@@ -36,6 +36,17 @@ data class Session(
     @SerialName("expires_in") val expiresIn: Long,
 )
 
+/** Sign-in with a code (OAuth device flow): show [userCode], the user enters it at [verificationUri]. */
+@Serializable
+data class DeviceCode(
+    @SerialName("device_code") val deviceCode: String,
+    @SerialName("user_code") val userCode: String,
+    @SerialName("verification_uri") val verificationUri: String,
+    @SerialName("verification_uri_complete") val verificationUriComplete: String? = null,
+    @SerialName("expires_in") val expiresIn: Int = 600,
+    val interval: Int = 5,
+)
+
 @Serializable
 data class T3kUser(
     val id: T3kId,

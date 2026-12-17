@@ -172,6 +172,82 @@ class T3kViewModel(app: Application) : AndroidViewModel(app) {
             .launchUrl(context, buildAuthorizeUrl(pending))
     }
 
+    // ---- Sign in with a code (backup that doesn't rely on the browser returning to the app)
+
+    /** The code to show while waiting for the user to enter it at tone3000.com/activate. */
+    var deviceCode by mutableStateOf<com.bcova.namplayer.t3k.DeviceCode?>(null)
+        private set
+    var deviceStarting by mutableStateOf(false)
+        private set
+    private var deviceJob: Job? = null
+
+    fun startCodeSignIn(target: BlockTarget) {
+        deviceJob?.cancel()
+        deviceJob = viewModelScope.launch {
+            deviceStarting = true
+            val code = try {
+                client.startDeviceSignIn()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message = e.message ?: "Couldn't start sign-in."
+                null
+            } finally {
+                deviceStarting = false
+            }
+            deviceCode = code ?: return@launch
+            var wait = code.interval.coerceAtLeast(5) * 1000L
+            val deadline = System.currentTimeMillis() + code.expiresIn * 1000L
+            while (System.currentTimeMillis() < deadline) {
+                delay(wait)
+                val answer = try {
+                    client.pollDeviceSignIn(code.deviceCode)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    "authorization_pending" // network hiccup: keep waiting
+                }
+                when (answer) {
+                    null -> {
+                        deviceCode = null
+                        onSignedIn(target, toneId = null)
+                        return@launch
+                    }
+                    "authorization_pending" -> Unit
+                    "slow_down" -> wait += 5000
+                    "access_denied" -> { message = "Sign-in was declined."; break }
+                    else -> { message = "That code expired. Please try again."; break }
+                }
+            }
+            deviceCode = null
+        }
+    }
+
+    fun cancelCodeSignIn() {
+        deviceJob?.cancel()
+        deviceCode = null
+        deviceStarting = false
+    }
+
+    /** After either sign-in method: show the tone list (TONE3000 design rule 4). */
+    private fun onSignedIn(target: BlockTarget, toneId: String?) {
+        signedIn = true
+        loadUser()
+        if (target.isAuto) {
+            popToPlayer()
+            mainTab = MainTab.BROWSE
+        } else {
+            val library = Screen.Library(target)
+            if (screen is Screen.Partnership) replaceTop(library)
+            else if (screen !is Screen.Library) push(library)
+        }
+        if (toneId != null) {
+            push(Screen.ToneDetail(toneId, target))
+            openDetail(toneId)
+        }
+        refreshList()
+    }
+
     /** Called by MainActivity when TONE3000 redirects back to the app. */
     fun handleCallback(uri: Uri) {
         val callback = AuthCallback.parse(uri)
@@ -188,22 +264,8 @@ class T3kViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 client.exchangeCode(code, pending.verifier)
-                signedIn = true
-                loadUser()
-                // After sign-in, the tone list is the first view (TONE3000 design rule 4).
-                if (pending.target.isAuto) {
-                    popToPlayer()
-                    mainTab = MainTab.BROWSE
-                } else {
-                    val library = Screen.Library(pending.target)
-                    if (screen is Screen.Partnership) replaceTop(library)
-                    else if (screen !is Screen.Library) push(library)
-                }
-                if (callback.toneId != null && !callback.canceled) {
-                    push(Screen.ToneDetail(callback.toneId, pending.target))
-                    openDetail(callback.toneId)
-                }
-                refreshList()
+                cancelCodeSignIn()
+                onSignedIn(pending.target, toneId = callback.toneId?.takeIf { !callback.canceled })
             } catch (e: Exception) {
                 message = e.message ?: "Sign-in failed."
             }
