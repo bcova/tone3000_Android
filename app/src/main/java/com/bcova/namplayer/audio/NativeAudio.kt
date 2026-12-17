@@ -66,12 +66,19 @@ object NativeAudio {
     )
     /** Play a drum fill (this bar if there's time, else the next). */
     external fun jamFill()
+    /** Start the jam again from the count-in / bar 1, even if it is already playing. */
+    external fun jamRestart()
     /** [beat, bar]: beat -1 when stopped; bar -1 while counting in. */
     external fun jamPosition(): IntArray
     /** The chord playing now, e.g. "A7" ("" when none). */
     external fun jamChord(): String
     /** Groove / progression / key names, one per line (see JamCatalog.parse). */
     external fun jamCatalog(): String
+
+    /** Trainer: listen for picked notes on the clean input. thresholdDb = quietest pick that counts. */
+    external fun trainerListen(active: Boolean, thresholdDb: Float)
+    /** See TrainerPoll.parse for the layout. */
+    external fun trainerPoll(): DoubleArray
 
     external fun looperPrepare()
     /** 1 press, 2 stop/play, 3 undo, 4 clear. */

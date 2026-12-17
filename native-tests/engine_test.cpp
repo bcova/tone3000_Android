@@ -23,6 +23,15 @@ using ampengine::EngineCore;
 
 static int gFailures = 0;
 
+// Semitones between two pitches, ignoring a whole-octave slip.
+static float noteDistanceHz(float a, float b)
+{
+  if (a <= 0 || b <= 0)
+    return 99.0f;
+  const float d = std::fabs(12.0f * std::log2(a / b));
+  return std::min(d, std::fabs(d - 12.0f));
+}
+
 #define CHECK(cond, msg)                                                                                               \
   do                                                                                                                   \
   {                                                                                                                    \
@@ -797,6 +806,143 @@ int main()
       std::printf("   20 s of jam rendered in %.1f ms (%.2f%% of real time)\n", used * 1000, used / 20 * 100);
       CHECK(used < 1.0, "jam is cheap enough for real time");
     }
+  }
+
+  std::printf("13) Trainer listener: picks, timing, pitch; jam clock\n");
+  {
+    using ampengine::NoteListener;
+    // A plucked string: harmonics that fade, a 2 ms attack and a short pick click.
+    struct Pluck { double at; double hz; float amp; };
+    const std::vector<Pluck> plucks = {
+      {0.50, 82.41, 0.30f},  // low E
+      {1.00, 110.00, 0.30f}, // A
+      {1.30, 110.00, 0.25f}, // A again, while the first still rings
+      {1.70, 196.00, 0.20f}, // G
+      {2.10, 329.63, 0.15f}, // high E
+      {2.50, 146.83, 0.04f}, // a soft D (about -30 dBFS)
+    };
+    const int total = static_cast<int>(3.2 * kRate);
+    std::vector<float> guitar(total, 0.0f);
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<float> uni(-1.0f, 1.0f);
+    for (size_t k = 0; k < plucks.size(); ++k)
+    {
+      const Pluck& p = plucks[k];
+      const int start = static_cast<int>(p.at * kRate);
+      const int end = k + 1 < plucks.size() ? static_cast<int>(plucks[k + 1].at * kRate) : total; // a new pick stops the old note
+      for (int i = start; i < end; ++i)
+      {
+        const double t = (i - start) / kRate;
+        const double env = std::min(1.0, t / 0.002) * std::exp(-t / 0.6);
+        double v = 0.0;
+        for (int h = 1; h <= 6; ++h)
+          v += std::sin(2.0 * M_PI * p.hz * h * t) * std::exp(-t * h * 1.5) / h;
+        float click = t < 0.003 ? 0.3f * uni(rng) : 0.0f;
+        guitar[i] += p.amp * static_cast<float>(env * v) + p.amp * click;
+      }
+    }
+    for (auto& x : guitar)
+      x += 0.0003f * uni(rng); // hiss
+
+    NoteListener listener(kRate);
+    listener.setActive(true);
+    std::vector<ampengine::HeardNote> heard;
+    for (int pos = 0; pos < total; pos += 192)
+    {
+      const int n = std::min(192, total - pos);
+      listener.push(guitar.data() + pos, n, pos);
+      if ((pos / 192) % 4 == 0) // poll about every 16 ms, like the app
+        for (auto& h : listener.poll().notes)
+          heard.push_back(h);
+    }
+    for (auto& h : listener.poll().notes)
+      heard.push_back(h);
+
+    std::printf("   heard %zu picks (played %zu)\n", heard.size(), plucks.size());
+    CHECK(heard.size() == plucks.size(), "every pick heard once, re-pick of the same note included");
+    bool timingOk = true, pitchOk = true;
+    for (size_t k = 0; k < std::min(heard.size(), plucks.size()); ++k)
+    {
+      const double ms = (heard[k].frame / kRate - plucks[k].at) * 1000.0;
+      const double cents = heard[k].hz > 0 ? 1200.0 * std::log2(heard[k].hz / plucks[k].hz) : 9999.0;
+      std::printf("   pick %zu: %+5.1f ms, %7.2f Hz (%+.1f cents)\n", k + 1, ms, heard[k].hz, cents);
+      timingOk = timingOk && std::fabs(ms) <= 6.0;
+      pitchOk = pitchOk && std::fabs(cents) <= 25.0;
+    }
+    CHECK(timingOk, "picks timed within 6 ms");
+    CHECK(pitchOk, "pitch of each pick within 25 cents");
+
+    // A held note with vibrato and a little tremolo is one note (no pick scrape: a finger pluck).
+    // Then a hammer-on to A: the string keeps ringing at a new pitch with no pick at all.
+    {
+      NoteListener held(kRate);
+      held.setActive(true);
+      std::vector<float> v(static_cast<size_t>(2.0 * kRate), 0.0f);
+      double phase = 0.0;
+      for (size_t i = static_cast<size_t>(0.2 * kRate); i < v.size(); ++i)
+      {
+        const double t = i / kRate - 0.2;
+        const bool hammered = t >= 1.2;
+        const double hz = (hammered ? 220.0 : 196.0) * std::pow(2.0, 0.3 / 12.0 * std::sin(2.0 * M_PI * 5.5 * t));
+        phase += 2.0 * M_PI * hz / kRate;
+        const double env = std::min(1.0, t / 0.004) * std::exp(-t / 1.5) * (1.0 + 0.2 * std::sin(2.0 * M_PI * 6.0 * t))
+                           * (hammered ? 0.7 : 1.0);
+        v[i] = 0.2f * static_cast<float>(env * (std::sin(phase) + 0.4 * std::sin(2 * phase)));
+      }
+      std::vector<ampengine::HeardNote> got;
+      for (size_t pos = 0; pos < v.size(); pos += 192)
+      {
+        held.push(v.data() + pos, 192, static_cast<int64_t>(pos));
+        const auto st = held.poll();
+        for (auto& h : st.notes)
+          got.push_back(h);
+      }
+      for (auto& h : held.poll().notes)
+        got.push_back(h);
+      for (auto& h : got)
+        std::printf("   held, then hammer-on: %.3f s, %.2f Hz\n", h.frame / kRate, h.hz);
+      CHECK(got.size() == 2 && std::fabs(got[0].frame / kRate - 0.2) < 0.01 && std::fabs(got[1].frame / kRate - 1.4) < 0.03
+                && noteDistanceHz(got[1].hz, 220.0f) < 0.4f,
+            "vibrato doesn't re-trigger; a hammer-on (no pick) is heard on time");
+    }
+
+    // Silence and hiss: no picks.
+    NoteListener quiet(kRate);
+    quiet.setActive(true);
+    std::vector<float> hiss(kRate);
+    for (auto& x : hiss)
+      x = 0.0005f * uni(rng);
+    quiet.push(hiss.data(), kRate, 0);
+    CHECK(quiet.poll().notes.empty(), "hiss isn't a pick");
+
+    // Wait mode: the pitch ringing now.
+    NoteListener ring(kRate);
+    ring.setActive(true);
+    std::vector<float> a(kRate / 2);
+    for (size_t i = 0; i < a.size(); ++i)
+      a[i] = 0.2f * static_cast<float>(std::sin(2.0 * M_PI * 220.0 * i / kRate));
+    ring.push(a.data(), static_cast<int>(a.size()), 0);
+    const auto now = ring.poll();
+    CHECK(std::fabs(now.hz - 220.0f) < 0.5f, "pitch ringing now");
+
+    // Jam clock: bar 1 starts one count-in bar after play (120 bpm: 2 s), on the engine's frame clock.
+    EngineCore core(kRate);
+    core.jam().setGroove(1);
+    core.jam().setBpm(120);
+    core.jam().setPlaying(true);
+    std::vector<float> in(4800, 0.0f), L(4800), R(4800);
+    for (int k = 0; k < 30; ++k)
+      core.process(in.data(), L.data(), R.data(), 4800); // 3 s
+    const int64_t bar0 = core.jam().bar0Frame();
+    std::printf("   bar 1 at frame %lld (expected %d)\n", static_cast<long long>(bar0), 2 * static_cast<int>(kRate));
+    CHECK(bar0 == 2 * static_cast<int64_t>(kRate), "bar 1 lands exactly one count-in bar after play");
+    CHECK(core.frames() == 30 * 4800, "engine frame clock counts every frame");
+    // Restart while playing (the trainer's "slower"): a fresh count-in, then a new bar 1.
+    const int64_t before = core.frames();
+    core.jam().restart();
+    for (int k = 0; k < 30; ++k)
+      core.process(in.data(), L.data(), R.data(), 4800);
+    CHECK(core.jam().bar0Frame() == before + 2 * static_cast<int64_t>(kRate), "restart: new count-in, new bar 1");
   }
 
   fs::remove_all(tmp);

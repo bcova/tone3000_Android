@@ -71,6 +71,7 @@ EngineCore::EngineCore(double sampleRate)
 , mTunerRing(new std::atomic<float>[kTunerRing]())
 , mRecorder(sampleRate)
 , mJam(sampleRate)
+, mListener(sampleRate)
 , mLooper(sampleRate)
 , mTrack(sampleRate)
 , mMixL(kMaxFrames, 0.0f)
@@ -311,6 +312,8 @@ void EngineCore::process(const float* in, float* outLeft, float* outRight, int n
   mProcessSeq.fetch_add(1); // now odd: "audio thread busy"
   const auto start = std::chrono::steady_clock::now();
   ScopedFlushDenormals noDenormals;
+  const int64_t blockFrame = mFrames.load(std::memory_order_relaxed);
+  mListener.push(in, numFrames, blockFrame);
 
   if (mTunerActive.load(std::memory_order_relaxed))
   {
@@ -327,6 +330,7 @@ void EngineCore::process(const float* in, float* outLeft, float* outRight, int n
     std::fill(outLeft, outLeft + numFrames, 0.0f);
     std::fill(outRight, outRight + numFrames, 0.0f);
     updateMax(mInputPeak, peak);
+    mFrames.store(blockFrame + numFrames, std::memory_order_release);
     mProcessSeq.fetch_add(1);
     return;
   }
@@ -437,6 +441,7 @@ void EngineCore::process(const float* in, float* outLeft, float* outRight, int n
     mLooper.setBarSamples(mJam.playing() ? mJam.barSamples() : 0.0);
     mLooper.process(bufL, bufR, mixL, mixR, n);
     mTrack.render(mixL, mixR, n);
+    mJam.setClock(blockFrame + offset);
     const bool clickOnly = mJam.clickMode();
     if (!clickOnly)
       mJam.render(mixL, mixR, n); // jam tracks are part of recordings
@@ -468,6 +473,7 @@ void EngineCore::process(const float* in, float* outLeft, float* outRight, int n
     updateMax(mCpuLoad, static_cast<float>(elapsed / (numFrames / mSampleRate)));
   }
 
+  mFrames.store(blockFrame + numFrames, std::memory_order_release);
   mProcessSeq.fetch_add(1); // even again: "audio thread idle"
 }
 

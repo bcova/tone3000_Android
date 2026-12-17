@@ -48,6 +48,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,7 +60,12 @@ import kotlin.math.roundToInt
 
 /** Jam tracks + metronome, looper, backing tracks. Everything plays through your headphones with the rig. */
 @Composable
-fun PracticeScreen(amp: AmpViewModel, onBack: (() -> Unit)? = null, vm: PracticeViewModel = viewModel()) {
+fun PracticeScreen(
+    amp: AmpViewModel,
+    onBack: (() -> Unit)? = null,
+    vm: PracticeViewModel = viewModel(),
+    trainer: TrainerViewModel = viewModel(),
+) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
@@ -72,6 +79,11 @@ fun PracticeScreen(amp: AmpViewModel, onBack: (() -> Unit)? = null, vm: Practice
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            PracticeSegments(trainer.showTrainer, trainer::selectSegment)
+            if (trainer.showTrainer) {
+                TrainerHome(trainer, vm)
+                return@Column
+            }
             if (!amp.running) {
                 Text(
                     "Audio is off. Start it to hear the metronome, looper and backing tracks.",
@@ -91,6 +103,28 @@ fun PracticeScreen(amp: AmpViewModel, onBack: (() -> Unit)? = null, vm: Practice
             confirmButton = { TextButton(onClick = vm::dismissMessage) { Text("OK") } },
             text = { Text(msg) },
         )
+    }
+}
+
+/** Trainer | Jam, loop & tracks. */
+@Composable
+private fun PracticeSegments(trainer: Boolean, onSelect: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Studio.Panel).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        listOf(true to "Trainer", false to "Jam, loop & tracks").forEach { (value, label) ->
+            val on = value == trainer
+            Box(
+                Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(9.dp))
+                    .background(if (on) Studio.AmberDeep else Color.Transparent)
+                    .clickable(role = androidx.compose.ui.semantics.Role.Tab) { onSelect(value) }
+                    .semantics { selected = on },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(label, color = if (on) Studio.Amber else Studio.Muted, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium)
+            }
+        }
     }
 }
 

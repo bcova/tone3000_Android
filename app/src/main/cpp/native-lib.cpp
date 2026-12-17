@@ -184,6 +184,11 @@ JNIEXPORT void JNICALL JNI_FN(jamFill)(JNIEnv*, jobject)
   engine().core().jam().fill();
 }
 
+JNIEXPORT void JNICALL JNI_FN(jamRestart)(JNIEnv*, jobject)
+{
+  engine().core().jam().restart();
+}
+
 /** [beat, bar] — beat -1 when stopped, bar -1 while counting in. */
 JNIEXPORT jintArray JNICALL JNI_FN(jamPosition)(JNIEnv* env, jobject)
 {
@@ -217,6 +222,36 @@ JNIEXPORT jstring JNICALL JNI_FN(jamCatalog)(JNIEnv* env, jobject)
   for (int k = 0; k < 12; ++k)
     out += std::string("K|") + Jam::keyName(k) + "\n";
   return env->NewStringUTF(out.c_str());
+}
+
+// ---- Trainer
+JNIEXPORT void JNICALL JNI_FN(trainerListen)(JNIEnv*, jobject, jboolean active, jfloat thresholdDb)
+{
+  auto& l = engine().core().listener();
+  l.setThresholdDb(thresholdDb);
+  l.setActive(active == JNI_TRUE);
+}
+
+/**
+ * [engine frame, bar-1 frame (-1 = not yet), sample rate, pitch now Hz, clarity, level dB, note count,
+ *  then per picked note: frame, Hz, clarity, level dB]
+ */
+JNIEXPORT jdoubleArray JNICALL JNI_FN(trainerPoll)(JNIEnv* env, jobject)
+{
+  auto& core = engine().core();
+  const ampengine::ListenerStatus s = core.listener().poll();
+  std::vector<double> v = {static_cast<double>(s.frame), static_cast<double>(core.jam().bar0Frame()), core.sampleRate(),
+                           s.hz, s.clarity, s.levelDb, static_cast<double>(s.notes.size())};
+  for (const auto& n : s.notes)
+  {
+    v.push_back(static_cast<double>(n.frame));
+    v.push_back(n.hz);
+    v.push_back(n.clarity);
+    v.push_back(n.levelDb);
+  }
+  jdoubleArray out = env->NewDoubleArray(static_cast<jsize>(v.size()));
+  env->SetDoubleArrayRegion(out, 0, static_cast<jsize>(v.size()), v.data());
+  return out;
 }
 
 // ---- Looper

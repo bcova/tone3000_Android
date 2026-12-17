@@ -401,6 +401,7 @@ void Jam::start()
   mFillThisBar = mFillNextBar = false;
   mFillRequest.store(false);
   mFillsPlayed.store(0);
+  mBar0Frame.store(-1);
   const bool countIn = mCountIn.load() && mGroove.load() != 0;
   mBar = countIn ? -2 : -1; // nextBar() moves to the first bar
   mChorusNow = mChorus.load();
@@ -414,7 +415,10 @@ void Jam::nextBar()
   mRunning = mGroove.load(std::memory_order_relaxed); // groove changes land on the bar line
   updateGrid();
   if (mBar == 0)
-    mCrashNext = true; // the band comes in with a crash
+  {
+    mCrashNext = mRunning != 0; // the band comes in with a crash
+    mBar0Frame.store(mClock, std::memory_order_relaxed);
+  }
   if (mFillThisBar)
     mCrashNext = true; // ... and after every fill
   mFillThisBar = false;
@@ -461,8 +465,10 @@ bool Jam::render(float* left, float* right, int numFrames)
       return false;
     }
   }
-  else if (!mWasPlaying)
+  else if (!mWasPlaying || mRestart.exchange(false))
     start();
+  if (!playing)
+    mRestart.store(false);
 
   if (playing)
     updateGrid(); // follows tempo changes
@@ -485,6 +491,7 @@ bool Jam::render(float* left, float* right, int numFrames)
         startStep(mStep++);
       mBarPos += 1.0;
     }
+    ++mClock;
 
     const float nz = noise();
     float drums = 0.0f, cymbals = 0.0f;

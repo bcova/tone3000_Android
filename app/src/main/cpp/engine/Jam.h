@@ -80,6 +80,8 @@ public:
 
   // ---- Controls (any thread)
   void setPlaying(bool playing) { mPlaying.store(playing); }
+  /** Start again from the top (count-in, bar 1) on the next block, even if already playing. */
+  void restart() { mRestart.store(true); }
   bool playing() const { return mPlaying.load(); }
   void setBpm(float bpm);
   float bpm() const { return mBpm.load(); }
@@ -108,7 +110,12 @@ public:
   /** Fills played since start (for tests). */
   int fillsPlayed() const { return mFillsPlayed.load(); }
 
+  /** Engine frame where bar 1 (after any count-in) began; -1 until it has. The trainer's clock. */
+  int64_t bar0Frame() const { return mBar0Frame.load(); }
+
   // ---- Audio thread only
+  /** The engine frame of the next sample render() makes. */
+  void setClock(int64_t frame) { mClock = frame; }
   /** True while the plain metronome is what's playing (its click isn't recorded). */
   bool clickMode() const;
   /** One bar in samples at the current tempo (the looper snaps to whole bars). */
@@ -143,6 +150,7 @@ private:
   const float mInvRate;
 
   std::atomic<bool> mPlaying{false};
+  std::atomic<bool> mRestart{false};
   std::atomic<float> mBpm{100.0f};
   std::atomic<int> mGroove{0};
   std::atomic<int> mBeatsPerBar{4};
@@ -158,6 +166,8 @@ private:
   std::atomic<int> mBeatShown{0};
   std::atomic<int> mBarShown{-1};
   std::atomic<int> mFillsPlayed{0};
+  std::atomic<int64_t> mBar0Frame{-1};
+  int64_t mClock = 0;
 
   // ---- Audio-thread state
   bool mWasPlaying = false;

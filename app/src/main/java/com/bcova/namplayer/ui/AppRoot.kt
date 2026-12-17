@@ -52,6 +52,7 @@ fun AppRoot(
     t3k: T3kViewModel = viewModel(),
     // Created up front so looper/metronome footswitches work from any screen.
     practice: PracticeViewModel = viewModel(),
+    trainer: TrainerViewModel = viewModel(),
 ) {
     BackHandler(enabled = t3k.backStack.size > 1) { t3k.back() }
     BackHandler(enabled = t3k.backStack.size == 1 && t3k.mainTab != MainTab.RIG) { t3k.selectMainTab(MainTab.RIG) }
@@ -84,7 +85,9 @@ fun AppRoot(
                         MainTab.BROWSE ->
                             if (t3k.signedIn) LibraryScreen(BlockTarget.AUTO, t3k, asTab = true)
                             else PartnershipScreen(BlockTarget.AUTO, t3k, asTab = true)
-                        MainTab.PRACTICE -> PracticeScreen(amp, onBack = null, vm = practice)
+                        MainTab.PRACTICE ->
+                            if (trainer.page != TrainerPage.HOME) TrainerHost(trainer, amp, practice)
+                            else PracticeScreen(amp, onBack = null, vm = practice, trainer = trainer)
                         MainTab.LIVE -> LiveScreen(amp, onTuner = { t3k.push(Screen.Tuner) })
                     }
                     is Screen.Partnership -> PartnershipScreen(s.target, t3k)
@@ -123,7 +126,9 @@ fun AppRoot(
                     )
                 }
             }
-            if (t3k.backStack.size == 1) BottomTabs(t3k.mainTab, t3k::selectMainTab)
+            // A trainer run takes the whole screen.
+            val trainerFull = t3k.mainTab == MainTab.PRACTICE && trainer.page != TrainerPage.HOME
+            if (t3k.backStack.size == 1 && !trainerFull) BottomTabs(t3k.mainTab, t3k::selectMainTab)
         }
     }
 

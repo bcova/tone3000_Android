@@ -15,6 +15,7 @@ add_library(ampengine SHARED
   AudioEngine.cpp
   engine/EngineCore.cpp
   engine/Jam.cpp
+  engine/NoteListener.cpp
   engine/Recorder.cpp
   engine/TrackPlayer.cpp)
 

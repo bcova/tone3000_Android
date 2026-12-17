@@ -40,6 +40,7 @@
 #include "Jam.h"
 #include "TrackPlayer.h"
 #include "Tuner.h"
+#include "NoteListener.h"
 
 namespace nam
 {
@@ -116,6 +117,10 @@ public:
   Jam& jam() { return mJam; }
   Looper& looper() { return mLooper; }
   TrackPlayer& track() { return mTrack; }
+  /** The trainer's ears: note picks and pitch from the clean input. */
+  NoteListener& listener() { return mListener; }
+  /** Frames processed since the engine was created (the clock the listener and jam share). */
+  int64_t frames() const { return mFrames.load(); }
 
   // ---- Tuner
   // While active, the output is muted (silent tuning) and recent input is kept for analysis.
@@ -213,6 +218,8 @@ private:
   Jam mJam;
   Looper mLooper;
   TrackPlayer mTrack;
+  NoteListener mListener;
+  std::atomic<int64_t> mFrames{0};
   std::vector<float> mMixL, mMixR; // audio-thread scratch for the final mix
   std::vector<float> mGateGains;
   bool mGateWasOn = false;
