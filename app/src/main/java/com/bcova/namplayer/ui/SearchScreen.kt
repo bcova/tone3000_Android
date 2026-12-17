@@ -121,9 +121,13 @@ fun SearchScreen(target: BlockTarget, vm: T3kViewModel) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
+            val pickAudio = rememberAudioPicker(vm)
+            TextButton(onClick = pickAudio) { Text("By audio") }
+            TextButton(onClick = { vm.openCreators(target) }) { Text("Creators") }
             // Your favorites/downloads of this kind, one tap away.
             TextButton(onClick = { vm.openLibrary(target) }) { Text("Your tones") }
         }
+        AudioSearchSheet(vm, target)
 
         // ---- Filter chips (scroll sideways)
         Row(
@@ -142,6 +146,11 @@ fun SearchScreen(target: BlockTarget, vm: T3kViewModel) {
         }
 
         // ---- Chosen tags/makes, removable
+        if (f.creators.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                f.creators.sorted().forEach { c -> CreatorFilterChip(c) { vm.updateFilters(f.copy(creators = f.creators - c)) } }
+            }
+        }
         if (f.tags.isNotEmpty() || f.makes.isNotEmpty()) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),

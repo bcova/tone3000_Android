@@ -93,6 +93,8 @@ fun AppRoot(
                     is Screen.Partnership -> PartnershipScreen(s.target, t3k)
                     is Screen.Library -> LibraryScreen(s.target, t3k)
                     is Screen.Search -> SearchScreen(s.target, t3k)
+                    is Screen.Similar -> SimilarScreen(s.target, t3k)
+                    is Screen.Creators -> CreatorsScreen(s.target, t3k)
                     Screen.Tuner -> TunerScreen(amp, onBack = { t3k.back() })
                     Screen.Settings -> SettingsScreen(
                         amp,
@@ -120,7 +122,7 @@ fun AppRoot(
                                         creator = tone.user.username,
                                         modelName = model.name,
                                     ),
-                                )
+                                ).also { error -> if (error == null && tone.gear == "amp") amp.checkCabAfterAmpHead() }
                             }
                         },
                     )
@@ -136,6 +138,8 @@ fun AppRoot(
         val target = when (val s = t3k.screen) {
             is Screen.Library -> s.target
             is Screen.Search -> s.target
+            is Screen.Similar -> s.target
+            is Screen.Creators -> s.target
             else -> BlockTarget.AUTO
         }
         PreviewSheet(
@@ -144,6 +148,31 @@ fun AppRoot(
             onStopAudio = stopAudio,
             onOpen = { t3k.closePreview(); t3k.openTone(tone, target) },
             onDismiss = t3k::closePreview,
+        )
+    }
+
+    if (amp.cabTip) {
+        AlertDialog(
+            onDismissRequest = { amp.dismissCabTip(forever = false) },
+            title = { Text("Add a cabinet?") },
+            text = {
+                Text(
+                    "That capture is just the amp head, without a speaker. On its own it sounds harsh and fizzy, " +
+                        "like listening straight off the amp's output. Add a cab IR after it for a real speaker sound.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    amp.dismissCabTip(forever = false)
+                    t3k.openBrowser(BlockTarget.newBlock(com.bcova.namplayer.t3k.BlockKind.CAB))
+                }) { Text("Find a cab IR") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { amp.dismissCabTip(forever = true) }) { Text("Don't ask again") }
+                    TextButton(onClick = { amp.dismissCabTip(forever = false) }) { Text("Not now") }
+                }
+            },
         )
     }
 

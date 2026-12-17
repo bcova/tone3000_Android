@@ -139,6 +139,40 @@ data class Paginated<T>(
 @Serializable
 data class DataList<T>(val data: List<T>)
 
+/** A creator with public tones (GET /users). display_name is only set for verified creators. */
+@Serializable
+data class PublicUser(
+    val id: T3kId,
+    val username: String,
+    @SerialName("display_name") val displayName: String? = null,
+    @SerialName("is_verified") val isVerified: Boolean = false,
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    val bio: String? = null,
+    @SerialName("tones_count") val tonesCount: Int = 0,
+    @SerialName("models_count") val modelsCount: Int = 0,
+    @SerialName("downloads_count") val downloadsCount: Int = 0,
+    @SerialName("favorites_count") val favoritesCount: Int = 0,
+) {
+    val shownName: String get() = displayName ?: username
+}
+
+/** A capture that sounds like what you searched near (Tone2Vec). similarity: 1 = identical. */
+@Serializable
+data class SimilarModel(val similarity: Double, val model: ToneModel, val tone: Tone)
+
+/** Where to PUT an audio clip before it can be matched. */
+@Serializable
+data class AudioUpload(
+    @SerialName("upload_id") val uploadId: String,
+    val url: String,
+    val method: String = "PUT",
+    val headers: Map<String, String> = emptyMap(),
+)
+
+/** The Tone2Vec vector of a clip: 128 numbers describing how it sounds. */
+@Serializable
+data class AudioEmbedding(val embedding: List<Double>, val seconds: Double = 0.0)
+
 /** A tag or a make (brand/model) with how many public tones use it. */
 @Serializable
 data class NamedCount(

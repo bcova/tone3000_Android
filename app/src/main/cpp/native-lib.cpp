@@ -66,6 +66,19 @@ JNIEXPORT jstring JNICALL JNI_FN(loadBlock)(JNIEnv* env, jobject, jlong id, jstr
   return errorOrNull(env, engine().core().loadBlock(id, toStdString(env, path)));
 }
 
+JNIEXPORT jstring JNICALL JNI_FN(stageBlock)(JNIEnv* env, jobject, jlong id, jstring path)
+{
+  return errorOrNull(env, engine().core().stageBlock(id, toStdString(env, path)));
+}
+
+JNIEXPORT void JNICALL JNI_FN(replaceChain)(JNIEnv* env, jobject, jlongArray ids)
+{
+  const jsize n = env->GetArrayLength(ids);
+  std::vector<int64_t> order(static_cast<size_t>(n));
+  env->GetLongArrayRegion(ids, 0, n, reinterpret_cast<jlong*>(order.data()));
+  engine().core().replaceChain(order);
+}
+
 JNIEXPORT void JNICALL JNI_FN(removeBlock)(JNIEnv*, jobject, jlong id)
 {
   engine().core().removeBlock(id);

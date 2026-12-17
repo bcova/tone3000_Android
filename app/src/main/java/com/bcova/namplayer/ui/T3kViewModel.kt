@@ -16,6 +16,7 @@ import com.bcova.namplayer.t3k.AuthCallback
 import com.bcova.namplayer.t3k.AuthPurpose
 import com.bcova.namplayer.t3k.NamedCount
 import com.bcova.namplayer.t3k.SearchFilters
+import com.bcova.namplayer.t3k.T3kException
 import com.bcova.namplayer.t3k.PendingAuth
 import com.bcova.namplayer.t3k.Pkce
 import com.bcova.namplayer.t3k.SignedOutException
@@ -39,6 +40,9 @@ sealed interface Screen {
     data class Library(val target: BlockTarget) : Screen
     data class ToneDetail(val toneId: String, val target: BlockTarget) : Screen
     data class Search(val target: BlockTarget) : Screen
+    /** "Sounds like this" and Search by Audio results. */
+    data class Similar(val target: BlockTarget) : Screen
+    data class Creators(val target: BlockTarget) : Screen
     data object Tuner : Screen
     data object Settings : Screen
     data object Live : Screen
@@ -68,6 +72,18 @@ class ToneDetailState {
     var installing by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
 }
+
+/** Results of "Sounds like this" or Search by Audio. */
+class SimilarState(val title: String, val subtitle: String) {
+    var items by mutableStateOf<List<com.bcova.namplayer.t3k.SimilarModel>>(emptyList())
+    var loading by mutableStateOf(true)
+    /** What's happening now ("Uploading the clip…"). */
+    var step by mutableStateOf("")
+    var error by mutableStateOf<String?>(null)
+}
+
+/** A song/recording decoded and ready to cut a clip from. */
+data class AudioSource(val name: String, val seconds: Double, val pcm: File)
 
 /** Everything about TONE3000: sign-in, tone lists, tone details, and navigation between screens. */
 class T3kViewModel(app: Application) : AndroidViewModel(app) {
@@ -567,6 +583,179 @@ class T3kViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- Sounds like this (Tone2Vec "Related tones")
+
+    var similar by mutableStateOf(SimilarState("", ""))
+        private set
+
+    /** Only A2 captures have a sound fingerprint, so this needs one. */
+    fun canFindSimilar(state: ToneDetailState): Boolean =
+        state.tone?.format == com.bcova.namplayer.t3k.Tone.FORMAT_NAM && state.models.any { it.architecture == "2" }
+
+    fun findSimilar(target: BlockTarget) {
+        val state = detail
+        val tone = state.tone ?: return
+        val model = state.selectedModel?.takeIf { it.architecture == "2" } ?: state.models.firstOrNull { it.architecture == "2" } ?: return
+        val s = SimilarState("Sounds like this", "Captures that sound like ${tone.title}")
+        similar = s
+        push(Screen.Similar(target))
+        viewModelScope.launch {
+            try {
+                s.items = client.similarToModel(model.id)
+                if (s.items.isEmpty()) s.error = "No close matches yet. New captures take up to an hour to be indexed."
+            } catch (e: SignedOutException) {
+                handleSignedOut(e)
+            } catch (e: Exception) {
+                s.error = if ((e as? T3kException)?.status == 404) "TONE3000 hasn't analyzed this capture's sound yet. Try again later."
+                else e.message ?: "Couldn't find similar tones."
+            } finally {
+                s.loading = false
+            }
+        }
+    }
+
+    // ---- Search by Audio
+
+    var audioSource by mutableStateOf<AudioSource?>(null)
+        private set
+    var audioDecoding by mutableStateOf<Float?>(null)
+        private set
+
+    /** Step 1: decode the picked file so the user can choose which part to use. */
+    fun openAudioFile(uri: android.net.Uri, name: String) {
+        viewModelScope.launch {
+            audioDecoding = 0f
+            try {
+                val pcm = File(getApplication<Application>().cacheDir, "audio-search/source.pcm").apply { parentFile?.mkdirs() }
+                val frames = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.bcova.namplayer.audio.TrackLibrary(getApplication()).decodeToPcm(uri, pcm) { p -> audioDecoding = p }
+                }
+                val seconds = frames.toDouble() / com.bcova.namplayer.audio.AudioClip.RATE
+                if (seconds < com.bcova.namplayer.audio.AudioClip.MIN_SECONDS) {
+                    message = "That file is shorter than 2 seconds."
+                } else {
+                    audioSource = AudioSource(name, seconds, pcm)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                message = "Couldn't read that file: ${e.message ?: "unknown format"}."
+            } finally {
+                audioDecoding = null
+            }
+        }
+    }
+
+    fun closeAudioSource() {
+        audioSource = null
+    }
+
+    /** Step 2: cut the clip, send it to TONE3000, and list the captures that sound closest. */
+    fun searchByAudio(startSeconds: Double, seconds: Double, target: BlockTarget) {
+        val source = audioSource ?: return
+        audioSource = null
+        val s = SimilarState("Search by audio", "Closest captures to \"${source.name}\"")
+        s.step = "Preparing the clip…"
+        similar = s
+        push(Screen.Similar(target))
+        viewModelScope.launch {
+            try {
+                val wav = File(getApplication<Application>().cacheDir, "audio-search/clip.wav")
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.bcova.namplayer.audio.AudioClip.writeClip(source.pcm, startSeconds, seconds, wav)
+                }
+                s.step = "Uploading the clip…"
+                val vector = client.embedAudio(wav)
+                s.step = "Finding matching captures…"
+                val gears = target.kind.gears // choosing for an amp block: amps only; from Browse: everything
+                s.items = client.similarToEmbedding(vector.embedding, gears)
+                if (s.items.isEmpty()) s.error = "No matches. Try a part where the guitar plays on its own."
+            } catch (e: SignedOutException) {
+                handleSignedOut(e)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                s.error = e.message ?: "Search by audio failed."
+            } finally {
+                s.loading = false
+            }
+        }
+    }
+
+    // ---- Top creators
+
+    val creators = mutableStateListOf<com.bcova.namplayer.t3k.PublicUser>()
+    var creatorSort by mutableStateOf("tones")
+        private set
+    var creatorQuery by mutableStateOf("")
+        private set
+    var creatorsLoading by mutableStateOf(false)
+        private set
+    var creatorsError by mutableStateOf<String?>(null)
+        private set
+    private var creatorPage = 1
+    private var creatorPages = 1
+    private var creatorJob: Job? = null
+    val canLoadMoreCreators: Boolean get() = creatorPage < creatorPages && !creatorsLoading
+
+    fun openCreators(target: BlockTarget) {
+        push(Screen.Creators(target))
+        if (creators.isEmpty()) reloadCreators()
+    }
+
+    fun chooseCreatorSort(sort: String) {
+        if (sort == creatorSort) return
+        creatorSort = sort
+        reloadCreators()
+    }
+
+    fun searchCreators(query: String) {
+        creatorQuery = query
+        reloadCreators(debounceMs = 450)
+    }
+
+    private fun reloadCreators(debounceMs: Long = 0) {
+        creatorJob?.cancel()
+        creatorJob = viewModelScope.launch {
+            if (debounceMs > 0) delay(debounceMs)
+            creatorPage = 1
+            creatorPages = 1
+            creators.clear()
+            fetchCreators()
+        }
+    }
+
+    fun moreCreators() {
+        if (!canLoadMoreCreators) return
+        creatorPage++
+        creatorJob = viewModelScope.launch { fetchCreators() }
+    }
+
+    private suspend fun fetchCreators() {
+        creatorsLoading = true
+        creatorsError = null
+        try {
+            val page = client.users(creatorSort, creatorQuery, creatorPage)
+            creatorPages = page.totalPages
+            creators.addAll(page.data.filter { new -> creators.none { it.id == new.id } })
+        } catch (e: SignedOutException) {
+            handleSignedOut(e)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            creatorsError = e.message ?: "Couldn't load creators."
+        } finally {
+            creatorsLoading = false
+        }
+    }
+
+    /** A creator's tones: the search screen, filtered to them. */
+    fun openCreator(username: String, target: BlockTarget) {
+        push(Screen.Search(target))
+        searchKind = target.kind
+        updateFilters(SearchFilters(creators = setOf(username), format = target.kind.format.takeUnless { target.isAuto }))
+    }
+
     private fun handleSignedOut(e: SignedOutException) {
         signedIn = false
         user = null
@@ -575,6 +764,8 @@ class T3kViewModel(app: Application) : AndroidViewModel(app) {
             is Screen.Library -> s.target
             is Screen.ToneDetail -> s.target
             is Screen.Search -> s.target
+            is Screen.Similar -> s.target
+            is Screen.Creators -> s.target
             else -> BlockTarget.AUTO
         }
         popToPlayer()

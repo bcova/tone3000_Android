@@ -69,6 +69,11 @@ public:
   // Loads a .nam or .wav file into block `id`, creating the block if needed.
   // A new block goes at the end of the chain until setOrder() says otherwise.
   std::string loadBlock(int64_t id, const std::string& path);
+  // Gapless preset switching: load blocks off to the side (silent, not in the chain), then
+  // replaceChain() swaps the whole chain to exactly those blocks in one step.
+  std::string stageBlock(int64_t id, const std::string& path);
+  void replaceChain(const std::vector<int64_t>& ids);
+  static constexpr double kMaxIrSeconds = 60.0; // longer "IRs" are almost always capture sweeps
   void removeBlock(int64_t id);
   // Chain order, first to last. Unknown ids are ignored; loaded blocks missing
   // from the list keep their relative order after the listed ones.
@@ -165,6 +170,7 @@ private:
     std::vector<Block*> blocks;
   };
 
+  std::string loadBlockImpl(int64_t id, const std::string& path, bool activate);
   void rebuildChainLocked();
   void waitForAudioThread();
   void runBlock(Block& block, float* left, float* right, bool& stereo, int numFrames, bool normalize, bool calibrate,

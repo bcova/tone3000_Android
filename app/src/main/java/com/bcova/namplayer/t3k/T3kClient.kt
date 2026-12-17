@@ -129,6 +129,60 @@ class T3kClient(private val tokens: TokenStore) {
         send(if (favorite) "PUT" else "DELETE", "/api/v1/tones/$toneId/favorite")
     }
 
+    // ---- Creators, similar tones, search by audio (public API endpoints; see tone3000.com/api)
+
+    /** Creators with public tones. sort: tones | downloads | favorites | models. 10 per page (API max). */
+    suspend fun users(sort: String, query: String, page: Int): Paginated<PublicUser> =
+        get("/api/v1/users?sort=${enc(sort)}&page=$page&page_size=10" + if (query.isBlank()) "" else "&query=${enc(query.trim())}")
+
+    /** Captures that sound like an A2 model (the "Related tones" search). */
+    suspend fun similarToModel(modelId: String, limit: Int = 12): List<SimilarModel> =
+        postJson<DataList<SimilarModel>>("/api/v1/models/similar", """{"model_id":${modelId.toLongOrNull() ?: "\"$modelId\""},"limit":$limit}""").data
+
+    /** Captures that sound like a clip's vector. [gears] narrows to gear types (empty = all). */
+    suspend fun similarToEmbedding(embedding: List<Double>, gears: Set<String>, limit: Int = 24): List<SimilarModel> {
+        val vector = embedding.joinToString(",", "[", "]")
+        val gearJson = if (gears.isEmpty()) "" else gears.joinToString(",", ",\"gear\":[", "]") { "\"$it\"" }
+        return postJson<DataList<SimilarModel>>("/api/v1/models/similar", """{"embedding":$vector,"limit":$limit$gearJson}""").data
+    }
+
+    /**
+     * Search by audio, step 1 and 2: upload a mono 48 kHz 24-bit WAV (2–60 s), then get its vector.
+     * The clip is sent to TONE3000 and stored there.
+     */
+    suspend fun embedAudio(wav: File): AudioEmbedding {
+        val upload: AudioUpload = postJson(
+            "/api/v1/uploads",
+            """{"kind":"audio","filename":"clip.wav","size_bytes":${wav.length()}}""",
+        )
+        withContext(Dispatchers.IO) {
+            // A pre-signed storage URL: its own headers, no TONE3000 token.
+            val conn = (URL(upload.url).openConnection() as HttpURLConnection).apply {
+                requestMethod = upload.method
+                doOutput = true
+                connectTimeout = TIMEOUT_MS
+                readTimeout = TIMEOUT_MS * 3
+                setFixedLengthStreamingMode(wav.length())
+                upload.headers.forEach { (k, v) -> setRequestProperty(k, v) }
+            }
+            try {
+                conn.outputStream.use { out -> wav.inputStream().use { it.copyTo(out) } }
+                if (conn.responseCode !in 200..299) throw T3kException("Uploading the clip failed (HTTP ${conn.responseCode}).", conn.responseCode)
+            } finally {
+                conn.disconnect()
+            }
+        }
+        return try {
+            postJson("/api/v1/embeddings", """{"audio":{"upload_id":"${upload.uploadId}"}}""")
+        } catch (e: T3kException) {
+            throw when (e.status) {
+                422 -> T3kException("That clip is silent (or nearly). Pick a part where the guitar plays.", 422)
+                503 -> T3kException("TONE3000's audio matcher is busy. Try again in a minute.", 503)
+                else -> e
+            }
+        }
+    }
+
     // ---- Full-catalog search (approved for this app by TONE3000 by email, Nov 2026; see README).
 
     suspend fun search(filters: SearchFilters, page: Int): Paginated<Tone> {
@@ -153,14 +207,18 @@ class T3kClient(private val tokens: TokenStore) {
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     /**
-     * All playable models of a tone. TONE3000 hides newer "A2" models unless asked, and
-     * this app supports them (they're also lighter on the CPU), so fetch both and merge.
+     * The playable models of a tone. TONE3000 serves the newer A2 captures by default (better
+     * sound, lighter on the CPU). Older tones may only have A1 or custom-trained files, so fall
+     * back to those when a tone has no A2 models.
      */
     suspend fun models(tone: Tone): List<ToneModel> {
-        val legacy = get<Paginated<ToneModel>>("/api/v1/models?tone_id=${tone.id}&page_size=300").data
-        if (tone.format != Tone.FORMAT_NAM || tone.a2ModelsCount == 0) return legacy
-        val a2 = get<Paginated<ToneModel>>("/api/v1/models?tone_id=${tone.id}&page_size=300&architecture=2").data
-        return (a2 + legacy).distinctBy { it.id }
+        val base = "/api/v1/models?tone_id=${tone.id}&page_size=300"
+        if (tone.format != Tone.FORMAT_NAM) return get<Paginated<ToneModel>>(base).data
+        for (architecture in MODEL_ARCHITECTURES) {
+            val list = get<Paginated<ToneModel>>("$base&architecture=$architecture").data
+            if (list.isNotEmpty()) return list
+        }
+        return emptyList()
     }
 
     /** Downloads a model file (needs the access token). */
@@ -187,6 +245,28 @@ class T3kClient(private val tokens: TokenStore) {
                 conn.disconnect()
                 refresh(force = true)
                 conn = open(T3kConfig.BASE_URL + path, authorized = true)
+            }
+            checkStatus(conn)
+            decode<T>(conn.inputStream.bufferedReader().use { it.readText() })
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** POST a JSON body and parse the JSON answer (refreshes the token once on 401). */
+    private suspend inline fun <reified T> postJson(path: String, body: String): T = withContext(Dispatchers.IO) {
+        suspend fun attempt(): HttpURLConnection = open(T3kConfig.BASE_URL + path, authorized = true).apply {
+            requestMethod = "POST"
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            outputStream.use { it.write(body.toByteArray()) }
+        }
+        var conn = attempt()
+        try {
+            if (conn.responseCode == 401) {
+                conn.disconnect()
+                refresh(force = true)
+                conn = attempt()
             }
             checkStatus(conn)
             decode<T>(conn.inputStream.bufferedReader().use { it.readText() })
@@ -298,5 +378,7 @@ class T3kClient(private val tokens: TokenStore) {
 
     private companion object {
         const val TIMEOUT_MS = 20_000
+        /** Most preferred first: A2, then A1, then custom architectures. */
+        val MODEL_ARCHITECTURES = listOf("2", "1", "custom")
     }
 }

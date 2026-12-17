@@ -191,6 +191,13 @@ int main()
     std::ofstream(tmp / "garbage.nam") << "not json";
     CHECK(!core.loadBlock(1, (tmp / "garbage.nam").string()).empty(), "corrupt .nam reports an error");
     CHECK(core.blockCount() == 0, "no blocks after failures");
+    // A 61-second "IR" is almost always a capture sweep: refused with a clear reason.
+    writeTestIr(tmp / "sweep.wav", 61 * 8000, 8000);
+    const std::string err = core.loadBlock(1, (tmp / "sweep.wav").string());
+    std::printf("   long IR: %s\n", err.c_str());
+    CHECK(err.find("too long") != std::string::npos, "IR over 60 s refused");
+    writeTestIr(tmp / "room.wav", 5 * 8000, 8000);
+    CHECK(core.loadBlock(2, (tmp / "room.wav").string()).empty(), "5 s room IR still loads");
   }
 
   std::printf("3) Each example model, 128-frame blocks\n");
@@ -209,6 +216,36 @@ int main()
   }
 
   writeTestIr(tmp / "cab.wav", 2048, 44100); // different rate: exercises resampling
+
+  std::printf("4b) Gapless preset switch: staged blocks are silent until the swap\n");
+  {
+    EngineCore playing(kRate), reference(kRate);
+    CHECK(playing.loadBlock(1, (models / "wavenet.nam").string()).empty(), "playing chain loads");
+    CHECK(reference.loadBlock(1, (models / "wavenet.nam").string()).empty(), "reference chain loads");
+    // The next preset: an LSTM amp and a cab, loaded beside the playing chain.
+    CHECK(playing.stageBlock(10, (models / "lstm.nam").string()).empty(), "stage amp");
+    CHECK(playing.stageBlock(11, (tmp / "cab.wav").string()).empty(), "stage cab");
+    const auto a = runSignal(playing, input, 192);
+    const auto b = runSignal(reference, input, 192);
+    CHECK(std::fabs(a.peak - b.peak) < 1e-6f, "staged blocks don't change the sound");
+    playing.replaceChain({10, 11});
+    CHECK(playing.blockCount() == 2 && !playing.hasBlock(1), "swap: exactly the new chain");
+    const auto c = runSignal(playing, input, 192);
+    CHECK(c.allFinite && c.peak > 1e-4f && std::fabs(c.peak - a.peak) > 1e-3f, "swap: the new chain plays");
+    // A full chain can still stage a full next preset.
+    EngineCore full(kRate);
+    for (int i = 0; i < EngineCore::kMaxBlocks; ++i)
+      full.loadBlock(100 + i, (tmp / "cab.wav").string());
+    bool stagedAll = true;
+    for (int i = 0; i < EngineCore::kMaxBlocks; ++i)
+      stagedAll = stagedAll && full.stageBlock(200 + i, (tmp / "cab.wav").string()).empty();
+    CHECK(stagedAll, "8 blocks staged beside 8 playing");
+    std::vector<int64_t> next;
+    for (int i = 0; i < EngineCore::kMaxBlocks; ++i)
+      next.push_back(200 + i);
+    full.replaceChain(next);
+    CHECK(full.blockCount() == EngineCore::kMaxBlocks, "swap leaves 8");
+  }
 
   std::printf("4) Pedal -> amp -> cab chain, odd block size\n");
   {

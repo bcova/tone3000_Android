@@ -48,6 +48,11 @@ class AppSettings(context: Context) {
         get() = prefs.getString("output_device", null)?.let { runCatching { json.decodeFromString<DeviceChoice>(it) }.getOrNull() }
         set(v) = prefs.edit { putString("output_device", v?.let { json.encodeToString(it) }) }
 
+    /** "Don't ask again" on the add-a-cab tip. */
+    var cabTipOff: Boolean
+        get() = prefs.getBoolean("cab_tip_off", false)
+        set(v) = prefs.edit { putBoolean("cab_tip_off", v) }
+
     var bufferBursts: Int
         get() = prefs.getInt("buffer_bursts", 2)
         set(v) = prefs.edit { putInt("buffer_bursts", v) }

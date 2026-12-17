@@ -393,6 +393,24 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- "Add a cab" tip (TONE3000 shows the same advice for amp-head-only downloads)
+
+    /** True after an amp-head-only capture was loaded into a chain with no cabinet IR. */
+    var cabTip by mutableStateOf(false)
+        private set
+
+    /** Call after loading a tone whose gear is "amp" (head only, no speaker). */
+    fun checkCabAfterAmpHead() {
+        if (settings.cabTipOff) return
+        val hasCab = blocks.any { it.enabled && it.file?.endsWith(".wav", ignoreCase = true) == true }
+        if (!hasCab) cabTip = true
+    }
+
+    fun dismissCabTip(forever: Boolean) {
+        cabTip = false
+        if (forever) settings.cabTipOff = true
+    }
+
     /** Copies a file picked on the phone into app storage (C++ needs a real path), then loads it. */
     fun loadFromPhone(block: ChainBlock, uri: Uri) {
         viewModelScope.launch {
@@ -478,10 +496,37 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     /** Rebuilds the whole rig from [rig]. Returns how many files couldn't be loaded. */
+    /**
+     * Switches to [rig] without a gap: the new blocks load silently beside the chain that's
+     * playing (like a stage crew setting up behind the curtain), then everything swaps at once.
+     */
     private suspend fun applyRig(rig: RigState): Int = rigLock.withLock {
-        // Empty the engine first.
-        blocks.forEach { NativeAudio.removeBlock(it.id) }
+        val staged = mutableListOf<ChainBlock>()
+        var missing = 0
+        for (saved in rig.blocks.take(MAX_BLOCKS)) {
+            val kind = runCatching { BlockKind.valueOf(saved.kind) }.getOrDefault(BlockKind.ANY)
+            val block = ChainBlock(nextId++, kind).apply {
+                enabled = saved.enabled
+                levelDb = saved.levelDb
+            }
+            staged += block
+            val name = saved.file ?: continue
+            val file = store.libraryFile(name)
+            val error = if (!file.exists()) "missing" else withContext(Dispatchers.IO) { NativeAudio.stageBlock(block.id, file.path) }
+            if (error != null) {
+                missing++
+                continue
+            }
+            block.fileName = saved.tone?.modelName ?: saved.fileName ?: name
+            block.file = name
+            block.tone = saved.tone
+            NativeAudio.setBlockEnabled(block.id, block.enabled)
+            NativeAudio.setBlockLevelDb(block.id, block.levelDb)
+        }
+        // The swap: one step for the chain, then the knobs.
+        NativeAudio.replaceChain(staged.map { it.id }.toLongArray())
         blocks.clear()
+        blocks.addAll(staged)
         setInputGain(rig.inputGainDb)
         setOutputGain(rig.outputGainDb)
         setNormalizeEnabled(rig.normalize)
@@ -490,21 +535,6 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
         pushGate()
         eqEnabled = rig.eqEnabled
         setEqKnobs(rig.bass, rig.middle, rig.treble)
-
-        var missing = 0
-        for (saved in rig.blocks.take(MAX_BLOCKS)) {
-            val kind = runCatching { BlockKind.valueOf(saved.kind) }.getOrDefault(BlockKind.ANY)
-            val block = ChainBlock(nextId++, kind).apply {
-                enabled = saved.enabled
-                levelDb = saved.levelDb
-            }
-            blocks += block
-            val name = saved.file ?: continue
-            val file = store.libraryFile(name)
-            val error = if (file.exists()) loadIntoBlock(block, file, saved.tone, saved.fileName ?: name) else "missing"
-            if (error != null) missing++
-        }
-        pushOrder()
         missing
     }
 
@@ -558,6 +588,42 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
         if (index < 0 || name.isBlank()) return
         presets[index] = presets[index].copy(name = name.trim())
         persistPresets()
+    }
+
+    /** Writes every preset and its tone files to one ZIP the user chose. */
+    fun exportPresets(uri: Uri) {
+        val copy = presets.toList()
+        viewModelScope.launch {
+            message = withContext(Dispatchers.IO) {
+                runCatching {
+                    val out = requireNotNull(getApplication<Application>().contentResolver.openOutputStream(uri)) { "Couldn't create the file." }
+                    val files = out.use { com.bcova.namplayer.rig.PresetBackup.export(copy, store, it) }
+                    "Backed up ${copy.size} preset(s) and $files tone file(s)."
+                }.getOrElse { "Backup failed: ${it.message}" }
+            }
+        }
+    }
+
+    /** Adds the presets (and tone files) from a backup ZIP. Your own presets are kept. */
+    fun importPresets(uri: Uri) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val input = requireNotNull(getApplication<Application>().contentResolver.openInputStream(uri)) { "Couldn't open the file." }
+                    input.use {
+                        com.bcova.namplayer.rig.PresetBackup.import(
+                            it, store, presets.map { p -> p.name }.toSet(), File(getApplication<Application>().cacheDir, "backup"),
+                        )
+                    }
+                }
+            }
+            result.onSuccess { r ->
+                presets += r.presets
+                persistPresets()
+                message = "Imported ${r.presets.size} preset(s)." +
+                    if (r.missingFiles > 0) " ${r.missingFiles} tone file(s) weren't in the backup." else ""
+            }.onFailure { message = "Import failed: ${it.message}" }
+        }
     }
 
     fun deletePreset(preset: Preset) {

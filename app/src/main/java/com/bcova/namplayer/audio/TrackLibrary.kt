@@ -66,6 +66,9 @@ class TrackLibrary(context: Context) {
         }
     }
 
+    /** Decodes any song file into 48 kHz stereo 16-bit PCM at [out] (for search-by-audio clips). Returns frames. */
+    fun decodeToPcm(uri: Uri, out: File, progress: (Float) -> Unit): Long = decode(uri, out, progress)
+
     private fun displayName(uri: Uri): String =
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
             if (c.moveToFirst()) c.getString(0) else null

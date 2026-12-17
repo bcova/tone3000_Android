@@ -21,6 +21,10 @@ object NativeAudio {
 
     external fun loadBlock(id: Long, path: String): String?
     external fun removeBlock(id: Long)
+    /** Loads a block silently beside the playing chain (for gapless preset switching). Error or null. */
+    external fun stageBlock(id: Long, path: String): String?
+    /** Swaps the whole chain to exactly [ids], in order, in one step; every other block is removed. */
+    external fun replaceChain(ids: LongArray)
     /** Chain order, first to last. */
     external fun setOrder(ids: LongArray)
     external fun setBlockEnabled(id: Long, enabled: Boolean)

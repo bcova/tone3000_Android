@@ -46,26 +46,30 @@ data class SearchFilters(
     val sizes: Set<String> = emptySet(),
     val tags: Set<String> = emptySet(),
     val makes: Set<String> = emptySet(),
+    /** Usernames (from "Top creators" or a tone's creator). */
+    val creators: Set<String> = emptySet(),
     val format: String? = null,
     val a2Only: Boolean = false,
     val calibrated: Boolean = false,
     val verified: Boolean = false,
 ) {
     val activeFilterCount: Int
-        get() = gears.size + sizes.size + tags.size + makes.size +
+        get() = gears.size + sizes.size + tags.size + makes.size + creators.size +
             listOf(format != null, a2Only, calibrated, verified).count { it }
 
     fun toQuery(page: Int): String {
         val params = mutableListOf("page" to page.toString(), "page_size" to "25")
         if (query.isNotBlank()) params += "query" to query.trim()
         sort?.let { params += "sort" to it }
-        // Multiple values are underscore-separated, except creators (comma).
+        // Multiple values: gears, tags and makes are underscore-separated, sizes hyphen-separated,
+        // creators comma-separated (see the API's Enums section).
         if (gears.isNotEmpty()) params += "gears" to gears.sorted().joinToString("_")
-        if (sizes.isNotEmpty()) params += "sizes" to sizes.sorted().joinToString("_")
+        if (sizes.isNotEmpty()) params += "sizes" to sizes.sorted().joinToString("-")
         if (tags.isNotEmpty()) params += "tags" to tags.sorted().joinToString("_")
         if (makes.isNotEmpty()) params += "makes" to makes.sorted().joinToString("_")
+        if (creators.isNotEmpty()) params += "creators" to creators.sorted().joinToString(",")
         format?.let { params += "format" to it }
-        // Without this, TONE3000 hides A2-only tones. "2" = only A2; omitted = A1 + custom.
+        // TONE3000 now defaults to A2 when this is omitted; "2" makes that explicit.
         if (a2Only) params += "architecture" to "2"
         if (calibrated) params += "calibrated" to "true"
         if (verified) params += "verified" to "true"

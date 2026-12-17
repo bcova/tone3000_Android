@@ -247,6 +247,7 @@ fun LibraryScreen(target: BlockTarget, vm: T3kViewModel, asTab: Boolean = false)
                         Text("Search amps, pedals, cabs, tags…", color = Studio.Muted, modifier = Modifier.weight(1f))
                     }
                 }
+                DiscoverButtons(vm, target, Modifier.padding(horizontal = 20.dp, vertical = 2.dp))
             } else if (!asTab) {
                 Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), Alignment.CenterEnd) { PoweredByT3k() }
             }
@@ -400,7 +401,11 @@ fun ToneDetailScreen(vm: T3kViewModel, onInstall: () -> Unit, audioMayBlock: Boo
                         if (tone.gearLabel.isNotEmpty()) Chip(tone.gearLabel)
                         Chip(tone.formatLabel, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f))
                     }
-                    CreatorRow(tone.user, avatarSize = 24.dp)
+                    val target = (vm.screen as? Screen.ToneDetail)?.target ?: BlockTarget.AUTO
+                    Box(
+                        Modifier.clickable(enabled = T3kConfig.FULL_CATALOG_SEARCH) { vm.openCreator(tone.user.username, target) }
+                            .padding(vertical = 4.dp),
+                    ) { CreatorRow(tone.user, avatarSize = 24.dp) }
                     PoweredByT3k()
                     if (tone.isSupported && tone.url != null) {
                         // Hear it first: TONE3000's own player (public tones only).
@@ -434,6 +439,7 @@ fun ToneDetailScreen(vm: T3kViewModel, onInstall: () -> Unit, audioMayBlock: Boo
                             }
                         }
                     }
+                    SoundsLikeButton(vm, target)
                     state.error?.let {
                         Text(it, color = MaterialTheme.colorScheme.error)
                         if (state.models.isEmpty() && tone.isSupported) TextButton(onClick = vm::retryDetail) { Text("Try again") }

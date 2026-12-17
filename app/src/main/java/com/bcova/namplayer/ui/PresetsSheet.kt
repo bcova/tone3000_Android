@@ -34,6 +34,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import com.bcova.namplayer.rig.Preset
 
 /** Save, load, rename and delete presets (a preset = the whole chain + gate + EQ + levels). */
@@ -44,6 +46,13 @@ fun PresetsSheet(vm: AmpViewModel, onDismiss: () -> Unit) {
     var savingNew by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Preset?>(null) }
     val current = vm.currentPreset
+    // One ZIP with every preset and its tones: move them to another phone, or keep a backup.
+    val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) vm.exportPresets(uri)
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importPresets(uri)
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -61,6 +70,11 @@ fun PresetsSheet(vm: AmpViewModel, onDismiss: () -> Unit) {
                         Text("Update \"${current.name}\"", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { backupLauncher.launch("Ampfield presets.zip") }, enabled = vm.presets.isNotEmpty()) { Text("Back up all") }
+                TextButton(onClick = { importLauncher.launch(arrayOf("application/zip", "application/octet-stream")) }) { Text("Import backup") }
             }
 
             if (vm.presets.isEmpty()) {

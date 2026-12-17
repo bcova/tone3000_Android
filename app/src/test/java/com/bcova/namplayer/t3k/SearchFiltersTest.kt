@@ -25,7 +25,7 @@ class SearchFiltersTest {
             verified = true,
         ).toQuery(3)
         assertEquals(
-            "page=3&page_size=25&query=plexi&sort=newest&gears=amp_amp-cab&sizes=feather_lite" +
+            "page=3&page_size=25&query=plexi&sort=newest&gears=amp_amp-cab&sizes=feather-lite" +
                 "&tags=clean_high-gain&makes=1965+Vox+AC30_Marshall&format=nam&architecture=2" +
                 "&calibrated=true&verified=true",
             q,

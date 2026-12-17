@@ -1,5 +1,8 @@
 #include "EngineCore.h"
 
+#include <cstring>
+#include <fstream>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -96,7 +99,70 @@ void EngineCore::setOutputGainDb(float db)
   mOutputGainTarget.store(dbToGain(db));
 }
 
+namespace
+{
+/** Length of a WAV file in seconds (from its header), or -1 if it can't be read. */
+double wavSeconds(const std::filesystem::path& path)
+{
+  std::ifstream f(path, std::ios::binary);
+  char riff[12];
+  if (!f.read(riff, 12) || std::memcmp(riff, "RIFF", 4) != 0 || std::memcmp(riff + 8, "WAVE", 4) != 0)
+    return -1.0;
+  uint32_t bytesPerSecond = 0;
+  for (int guard = 0; guard < 64; ++guard)
+  {
+    char id[4];
+    uint32_t size = 0;
+    if (!f.read(id, 4) || !f.read(reinterpret_cast<char*>(&size), 4))
+      return -1.0;
+    if (std::memcmp(id, "fmt ", 4) == 0 && size >= 16)
+    {
+      char fmt[16];
+      f.read(fmt, 16);
+      std::memcpy(&bytesPerSecond, fmt + 8, 4);
+      f.seekg(static_cast<std::streamoff>(size - 16 + (size & 1)), std::ios::cur);
+    }
+    else if (std::memcmp(id, "data", 4) == 0)
+      return bytesPerSecond > 0 ? static_cast<double>(size) / bytesPerSecond : -1.0;
+    else
+      f.seekg(static_cast<std::streamoff>(size + (size & 1)), std::ios::cur);
+  }
+  return -1.0;
+}
+} // namespace
+
 std::string EngineCore::loadBlock(int64_t id, const std::string& path)
+{
+  return loadBlockImpl(id, path, true);
+}
+
+std::string EngineCore::stageBlock(int64_t id, const std::string& path)
+{
+  return loadBlockImpl(id, path, false);
+}
+
+void EngineCore::replaceChain(const std::vector<int64_t>& ids)
+{
+  std::lock_guard<std::mutex> lock(mEditMutex);
+  std::vector<int64_t> order;
+  for (int64_t id : ids)
+    if (mBlocks.count(id) && std::find(order.begin(), order.end(), id) == order.end())
+      order.push_back(id);
+  for (auto it = mBlocks.begin(); it != mBlocks.end();)
+  {
+    if (std::find(order.begin(), order.end(), it->first) == order.end())
+    {
+      mRetired.push_back(it->second);
+      it = mBlocks.erase(it);
+    }
+    else
+      ++it;
+  }
+  mOrder = std::move(order);
+  rebuildChainLocked();
+}
+
+std::string EngineCore::loadBlockImpl(int64_t id, const std::string& path, bool activate)
 {
   const std::filesystem::path fsPath(path);
   std::string ext = fsPath.extension().string();
@@ -104,10 +170,19 @@ std::string EngineCore::loadBlock(int64_t id, const std::string& path)
   if (ext != ".nam" && ext != ".wav")
     return "Unsupported file: use a .nam capture or a .wav impulse response.";
 
+  // Staged blocks wait beside the playing chain, so allow room for both.
+  const int limit = activate ? kMaxBlocks : 2 * kMaxBlocks;
   {
     std::lock_guard<std::mutex> lock(mEditMutex);
-    if (mBlocks.find(id) == mBlocks.end() && static_cast<int>(mBlocks.size()) >= kMaxBlocks)
+    if (mBlocks.find(id) == mBlocks.end() && static_cast<int>(mBlocks.size()) >= limit)
       return "The chain is full (" + std::to_string(kMaxBlocks) + " blocks).";
+  }
+  if (ext == ".wav")
+  {
+    const double seconds = wavSeconds(fsPath);
+    if (seconds > kMaxIrSeconds)
+      return "This .wav is " + std::to_string(static_cast<int>(seconds)) +
+             " seconds long, too long for an impulse response (60 s max). It may be a capture sweep rather than an IR.";
   }
 
   // Slow part, done without holding the lock.
@@ -150,9 +225,11 @@ std::string EngineCore::loadBlock(int64_t id, const std::string& path)
   }
   else
   {
-    if (static_cast<int>(mBlocks.size()) >= kMaxBlocks) // filled up while we were loading
+    if (static_cast<int>(mBlocks.size()) >= limit) // filled up while we were loading
       return "The chain is full (" + std::to_string(kMaxBlocks) + " blocks).";
     mBlocks.emplace(id, block);
+    if (!activate)
+      return ""; // silent until replaceChain()
     if (std::find(mOrder.begin(), mOrder.end(), id) == mOrder.end())
       mOrder.push_back(id);
   }
