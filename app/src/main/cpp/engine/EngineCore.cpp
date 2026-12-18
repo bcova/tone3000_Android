@@ -79,6 +79,8 @@ EngineCore::EngineCore(double sampleRate)
 , mTrack(sampleRate)
 , mMixL(kMaxFrames, 0.0f)
 , mMixR(kMaxFrames, 0.0f)
+, mLaneBL(kMaxFrames, 0.0f)
+, mLaneBR(kMaxFrames, 0.0f)
 {
   mGate.prepare(sampleRate);
 }
@@ -143,7 +145,16 @@ std::string EngineCore::stageBlock(int64_t id, const std::string& path)
 
 void EngineCore::replaceChain(const std::vector<int64_t>& ids)
 {
+  replaceChain(ids, std::vector<int>(ids.size(), kMain), false);
+}
+
+void EngineCore::replaceChain(const std::vector<int64_t>& ids, const std::vector<int>& lanes, bool split)
+{
   std::lock_guard<std::mutex> lock(mEditMutex);
+  mLanes.clear();
+  for (size_t i = 0; i < ids.size() && i < lanes.size(); ++i)
+    mLanes[ids[i]] = lanes[i];
+  mSplit = split;
   std::vector<int64_t> order;
   for (int64_t id : ids)
     if (mBlocks.count(id) && std::find(order.begin(), order.end(), id) == order.end())
@@ -263,6 +274,28 @@ void EngineCore::setOrder(const std::vector<int64_t>& ids)
   rebuildChainLocked();
 }
 
+void EngineCore::setRouting(const std::vector<int64_t>& ids, const std::vector<int>& lanes, bool split)
+{
+  {
+    std::lock_guard<std::mutex> lock(mEditMutex);
+    mLanes.clear();
+    for (size_t i = 0; i < ids.size() && i < lanes.size(); ++i)
+      mLanes[ids[i]] = lanes[i];
+    mSplit = split;
+  }
+  setOrder(ids);
+}
+
+void EngineCore::setLaneMix(float balance, float panA, float panB, bool flipB, int solo, bool monoOut)
+{
+  mBalance.store(std::clamp(balance, -1.0f, 1.0f));
+  mPanA.store(std::clamp(panA, -1.0f, 1.0f));
+  mPanB.store(std::clamp(panB, -1.0f, 1.0f));
+  mFlipB.store(flipB);
+  mSolo.store(solo);
+  mMonoOut.store(monoOut);
+}
+
 void EngineCore::setBlockEnabled(int64_t id, bool enabled)
 {
   std::lock_guard<std::mutex> lock(mEditMutex);
@@ -294,12 +327,18 @@ int EngineCore::blockCount() const
 void EngineCore::rebuildChainLocked()
 {
   auto* next = new Chain();
-  next->blocks.reserve(mOrder.size());
+  next->split = mSplit;
+  for (auto* list : {&next->blocks, &next->laneA, &next->laneB, &next->after})
+    list->reserve(mOrder.size()); // no allocation later, on the audio thread
   for (int64_t id : mOrder)
   {
     auto it = mBlocks.find(id);
-    if (it != mBlocks.end())
-      next->blocks.push_back(it->second.get());
+    if (it == mBlocks.end())
+      continue;
+    auto lane = mLanes.find(id);
+    const int l = mSplit && lane != mLanes.end() ? lane->second : kMain;
+    auto& list = l == kLaneA ? next->laneA : l == kLaneB ? next->laneB : l == kAfter ? next->after : next->blocks;
+    list.push_back(it->second.get());
   }
   Chain* old = mChain.exchange(next);
   // The audio thread may still be walking the old chain (and retired blocks).
@@ -373,6 +412,22 @@ void EngineCore::runEq(float* left, float* right, bool stereo, int numFrames)
   mToneStack.process(left, numFrames);
   if (stereo)
     mToneStackR.process(right, numFrames);
+}
+
+void EngineCore::runBlocks(const std::vector<Block*>& blocks, float* left, float* right, bool& stereo, int numFrames,
+                           bool& eqDone, bool eqBeforeCab, bool normalize, bool calibrate, float interfaceDbu)
+{
+  for (Block* block : blocks)
+  {
+    if (!block->enabled.load(std::memory_order_relaxed))
+      continue;
+    if (!eqDone && eqBeforeCab && block->isIr)
+    {
+      runEq(left, right, stereo, numFrames);
+      eqDone = true;
+    }
+    runBlock(*block, left, right, stereo, numFrames, normalize, calibrate, interfaceDbu);
+  }
 }
 
 void EngineCore::process(const float* in, float* out, int numFrames)
@@ -476,16 +531,70 @@ void EngineCore::process(const float* in, float* outLeft, float* outRight, int n
       mGate.detect(bufL, mGateGains.data(), n); // listen to the guitar before the chain
 
     bool eqDone = !eqOn;
-    for (Block* block : chain->blocks)
+    runBlocks(chain->blocks, bufL, bufR, stereo, n, eqDone, eqBeforeCab, normalize, calibrate, interfaceDbu);
+
+    if (chain->split)
     {
-      if (!block->enabled.load(std::memory_order_relaxed))
-        continue;
-      if (!eqDone && eqBeforeCab && block->isIr)
+      // "EQ before the cab" with the cabs in the lanes: EQ once, right at the split.
+      auto hasIr = [](const std::vector<Block*>& list) {
+        for (const Block* b : list)
+          if (b->isIr && b->enabled.load(std::memory_order_relaxed))
+            return true;
+        return false;
+      };
+      if (!eqDone && eqBeforeCab && (hasIr(chain->laneA) || hasIr(chain->laneB)))
       {
         runEq(bufL, bufR, stereo, n);
         eqDone = true;
       }
-      runBlock(*block, bufL, bufR, stereo, n, normalize, calibrate, interfaceDbu);
+      // Split: lane B gets a copy, lane A keeps working in place.
+      float* bL = mLaneBL.data();
+      float* bR = mLaneBR.data();
+      std::copy_n(bufL, n, bL);
+      std::copy_n(bufR, n, bR);
+      bool stereoA = stereo, stereoB = stereo;
+      bool eqUnused = true; // EQ is never run inside one lane only
+      runBlocks(chain->laneA, bufL, bufR, stereoA, n, eqUnused, false, normalize, calibrate, interfaceDbu);
+      runBlocks(chain->laneB, bL, bR, stereoB, n, eqUnused, false, normalize, calibrate, interfaceDbu);
+      if (!stereoA)
+        std::copy_n(bufL, n, bufR);
+      if (!stereoB)
+        std::copy_n(bL, n, bR);
+
+      // The mix where the lanes meet. Pan = how much of a lane reaches each side; when both
+      // lanes land on the same side they're scaled so the total stays at unity.
+      const float bal = mBalance.load(std::memory_order_relaxed);
+      const int solo = mSolo.load(std::memory_order_relaxed);
+      float gA = std::min(1.0f, 1.0f - bal), gB = std::min(1.0f, 1.0f + bal);
+      if (solo == 1)
+        gB = 0.0f;
+      else if (solo == 2)
+        gA = 0.0f;
+      if (mFlipB.load(std::memory_order_relaxed))
+        gB = -gB;
+      const float pA = mPanA.load(std::memory_order_relaxed), pB = mPanB.load(std::memory_order_relaxed);
+      const float aL = std::min(1.0f, 1.0f - pA), aR = std::min(1.0f, 1.0f + pA);
+      const float bLw = std::min(1.0f, 1.0f - pB), bRw = std::min(1.0f, 1.0f + pB);
+      const float scaleL = 1.0f / std::max(1.0f, aL + bLw), scaleR = 1.0f / std::max(1.0f, aR + bRw);
+      const float target[4] = {gA * aL * scaleL, gA * aR * scaleR, gB * bLw * scaleL, gB * bRw * scaleR};
+      float step[4];
+      for (int k = 0; k < 4; ++k)
+        step[k] = (target[k] - mMix[k]) / static_cast<float>(n);
+      for (int i = 0; i < n; ++i)
+      {
+        for (int k = 0; k < 4; ++k)
+          mMix[k] += step[k];
+        const float l = bufL[i] * mMix[0] + bL[i] * mMix[2];
+        const float r = bufR[i] * mMix[1] + bR[i] * mMix[3];
+        bufL[i] = l;
+        bufR[i] = r;
+      }
+      for (int k = 0; k < 4; ++k)
+        mMix[k] = target[k];
+      stereo = true;
+
+      // After the merge (empty when the lanes stay separate).
+      runBlocks(chain->after, bufL, bufR, stereo, n, eqDone, eqBeforeCab, normalize, calibrate, interfaceDbu);
     }
 
     if (!stereo)
@@ -497,6 +606,9 @@ void EngineCore::process(const float* in, float* outLeft, float* outRight, int n
     }
     if (!eqDone)
       runEq(bufL, bufR, true, n);
+    if (mMonoOut.load(std::memory_order_relaxed))
+      for (int i = 0; i < n; ++i)
+        bufL[i] = bufR[i] = 0.5f * (bufL[i] + bufR[i]);
 
     // The rig's sound, at output volume.
     const float outStep = (outTarget - mOutputGain) / static_cast<float>(n);

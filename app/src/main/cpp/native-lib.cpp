@@ -71,12 +71,28 @@ JNIEXPORT jstring JNICALL JNI_FN(stageBlock)(JNIEnv* env, jobject, jlong id, jst
   return errorOrNull(env, engine().core().stageBlock(id, toStdString(env, path)));
 }
 
-JNIEXPORT void JNICALL JNI_FN(replaceChain)(JNIEnv* env, jobject, jlongArray ids)
+namespace
+{
+std::vector<int64_t> toIds(JNIEnv* env, jlongArray ids)
 {
   const jsize n = env->GetArrayLength(ids);
-  std::vector<int64_t> order(static_cast<size_t>(n));
-  env->GetLongArrayRegion(ids, 0, n, reinterpret_cast<jlong*>(order.data()));
-  engine().core().replaceChain(order);
+  std::vector<int64_t> out(static_cast<size_t>(n));
+  env->GetLongArrayRegion(ids, 0, n, reinterpret_cast<jlong*>(out.data()));
+  return out;
+}
+
+std::vector<int> toLanes(JNIEnv* env, jintArray lanes)
+{
+  const jsize n = env->GetArrayLength(lanes);
+  std::vector<int> out(static_cast<size_t>(n));
+  env->GetIntArrayRegion(lanes, 0, n, reinterpret_cast<jint*>(out.data()));
+  return out;
+}
+} // namespace
+
+JNIEXPORT void JNICALL JNI_FN(replaceChain)(JNIEnv* env, jobject, jlongArray ids, jintArray lanes, jboolean split)
+{
+  engine().core().replaceChain(toIds(env, ids), toLanes(env, lanes), split == JNI_TRUE);
 }
 
 JNIEXPORT void JNICALL JNI_FN(removeBlock)(JNIEnv*, jobject, jlong id)
@@ -84,12 +100,15 @@ JNIEXPORT void JNICALL JNI_FN(removeBlock)(JNIEnv*, jobject, jlong id)
   engine().core().removeBlock(id);
 }
 
-JNIEXPORT void JNICALL JNI_FN(setOrder)(JNIEnv* env, jobject, jlongArray ids)
+JNIEXPORT void JNICALL JNI_FN(setRouting)(JNIEnv* env, jobject, jlongArray ids, jintArray lanes, jboolean split)
 {
-  const jsize n = env->GetArrayLength(ids);
-  std::vector<int64_t> order(static_cast<size_t>(n));
-  env->GetLongArrayRegion(ids, 0, n, reinterpret_cast<jlong*>(order.data()));
-  engine().core().setOrder(order);
+  engine().core().setRouting(toIds(env, ids), toLanes(env, lanes), split == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL JNI_FN(setLaneMix)(JNIEnv*, jobject, jfloat balance, jfloat panA, jfloat panB, jboolean flipB,
+                                          jint solo, jboolean monoOut)
+{
+  engine().core().setLaneMix(balance, panA, panB, flipB == JNI_TRUE, solo, monoOut == JNI_TRUE);
 }
 
 JNIEXPORT void JNICALL JNI_FN(setBlockEnabled)(JNIEnv*, jobject, jlong id, jboolean enabled)

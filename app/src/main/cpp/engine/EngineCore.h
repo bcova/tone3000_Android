@@ -9,6 +9,15 @@
 // block after that gets the (L+R)/2 mix. Optionally the EQ runs just before the
 // first impulse response (like the NAM plugin, where EQ comes before the cab).
 //
+// Branch and merge (like the TONE3000 plugin): the chain can split into two lanes after the
+// shared blocks, e.g. one amp into two cabs, or a dry signal next to a wet one:
+//
+//   main blocks -> split -> lane A ->\
+//                        -> lane B -> mix (balance, pan, polarity, solo) -> after-merge blocks
+//
+// Not merged, lane A plays on the left and lane B on the right. Merged, both lanes are mixed
+// and feed the blocks after the merge (e.g. two amps into one shared cab and reverb).
+//
 // Each block is a NAM capture (.nam: pedal, amp, outboard...) or an impulse
 // response (.wav: cabinet, room...). Blocks are identified by an id chosen by the
 // app, and their order is set with setOrder().
@@ -78,6 +87,16 @@ public:
   // Chain order, first to last. Unknown ids are ignored; loaded blocks missing
   // from the list keep their relative order after the listed ones.
   void setOrder(const std::vector<int64_t>& ids);
+  // Where each block sits when the chain is split (see top of file).
+  enum Lane : int { kMain = 0, kLaneA = 1, kLaneB = 2, kAfter = 3 };
+  // Order plus lane for each id (lanes.size() == ids.size()). split = false puts everything in one line.
+  void setRouting(const std::vector<int64_t>& ids, const std::vector<int>& lanes, bool split);
+  // Gapless preset switch with lanes.
+  void replaceChain(const std::vector<int64_t>& ids, const std::vector<int>& lanes, bool split);
+  // The mix where the lanes meet. balance -1 (only A) .. 0 (both) .. 1 (only B); pans -1 (left) .. 1
+  // (right); flipB inverts lane B (fixes a thin, hollow sound when the lanes cancel); solo 0 = none,
+  // 1 = A, 2 = B. monoOut sends the same signal to both sides (mono amp or PA).
+  void setLaneMix(float balance, float panA, float panB, bool flipB, int solo, bool monoOut);
   void setBlockEnabled(int64_t id, bool enabled);
   // Per-block volume trim in dB (e.g. how hard a pedal hits the amp). 0 = unchanged.
   void setBlockLevelDb(int64_t id, float db);
@@ -167,7 +186,9 @@ private:
   // An immutable snapshot of the chain order, read by the audio thread.
   struct Chain
   {
-    std::vector<Block*> blocks;
+    std::vector<Block*> blocks; // main (everything, when not split)
+    bool split = false;
+    std::vector<Block*> laneA, laneB, after;
   };
 
   std::string loadBlockImpl(int64_t id, const std::string& path, bool activate);
@@ -176,6 +197,8 @@ private:
   void runBlock(Block& block, float* left, float* right, bool& stereo, int numFrames, bool normalize, bool calibrate,
                 float interfaceDbu);
   void runEq(float* left, float* right, bool stereo, int numFrames);
+  void runBlocks(const std::vector<Block*>& blocks, float* left, float* right, bool& stereo, int numFrames, bool& eqDone,
+                 bool eqBeforeCab, bool normalize, bool calibrate, float interfaceDbu);
 
   const double mSampleRate;
 
@@ -183,6 +206,8 @@ private:
   mutable std::mutex mEditMutex;
   std::map<int64_t, std::shared_ptr<Block>> mBlocks;
   std::vector<int64_t> mOrder;
+  std::map<int64_t, int> mLanes; // missing = kMain
+  bool mSplit = false;
   // Blocks replaced or removed, kept alive until the audio thread can't see them.
   std::vector<std::shared_ptr<Block>> mRetired;
 
@@ -206,6 +231,16 @@ private:
   std::vector<float> mScratch; // audio-thread work buffer (left / mono)
   std::vector<float> mScratchR; // audio-thread work buffer (right)
   std::vector<float> mTestR; // used by the mono convenience process()
+  std::vector<float> mLaneBL, mLaneBR; // audio-thread work buffers for lane B
+
+  // Lane mix: settings from any thread, smoothed on the audio thread.
+  std::atomic<float> mBalance{0.0f};
+  std::atomic<float> mPanA{-1.0f};
+  std::atomic<float> mPanB{1.0f};
+  std::atomic<bool> mFlipB{false};
+  std::atomic<int> mSolo{0};
+  std::atomic<bool> mMonoOut{false};
+  float mMix[4] = {1.0f, 0.0f, 0.0f, 1.0f}; // applied A->L, A->R, B->L, B->R
 
   // Gate + EQ: settings from any thread, state owned by the audio thread.
   std::atomic<bool> mGateEnabled{false};

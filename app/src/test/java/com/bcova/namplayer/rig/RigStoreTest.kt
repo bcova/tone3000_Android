@@ -44,6 +44,32 @@ class RigStoreTest {
     }
 
     @Test
+    fun splitRigRoundTripsAndOldPresetsStillLoad() {
+        val store = RigStore(tmp.newFolder("app"))
+        val split = RigState(
+            blocks = listOf(
+                SavedBlock("AMP", file = "amp.nam"),
+                SavedBlock("CAB", file = "v30.wav", lane = Lane.A),
+                SavedBlock("CAB", file = "greenback.wav", lane = Lane.B),
+                SavedBlock("SPACE", file = "hall.wav", lane = Lane.AFTER),
+            ),
+            routing = Routing(split = true, merged = true, balance = -0.25f, panA = 0f, panB = 0f, flipB = true),
+        )
+        store.savePresets(listOf(Preset("p1", "Two cabs", split)))
+        assertEquals(split, RigStore(File(tmp.root, "app")).loadPresets().single().rig)
+
+        // A preset saved before branch and merge existed: no lanes, no routing.
+        val dir = tmp.newFolder("old")
+        File(dir, "presets.json").writeText(
+            """[{"id":"p","name":"Old","rig":{"blocks":[{"kind":"AMP","file":"a.nam"},{"kind":"CAB"}],"bass":6.0}}]""",
+        )
+        val old = RigStore(dir).loadPresets().single().rig
+        assertEquals(listOf(Lane.MAIN, Lane.MAIN), old.blocks.map { it.lane })
+        assertFalse(old.routing.split)
+        assertEquals(6f, old.bass)
+    }
+
+    @Test
     fun corruptFilesDontCrash() {
         val dir = tmp.newFolder("app")
         File(dir, "session.json").writeText("{ not json")

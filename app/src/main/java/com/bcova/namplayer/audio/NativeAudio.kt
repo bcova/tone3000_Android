@@ -23,10 +23,18 @@ object NativeAudio {
     external fun removeBlock(id: Long)
     /** Loads a block silently beside the playing chain (for gapless preset switching). Error or null. */
     external fun stageBlock(id: Long, path: String): String?
-    /** Swaps the whole chain to exactly [ids], in order, in one step; every other block is removed. */
-    external fun replaceChain(ids: LongArray)
-    /** Chain order, first to last. */
-    external fun setOrder(ids: LongArray)
+    /**
+     * Swaps the whole chain to exactly [ids], in order, in one step; every other block is removed.
+     * [lanes] holds each block's lane (0 main, 1 lane A, 2 lane B, 3 after the merge).
+     */
+    external fun replaceChain(ids: LongArray, lanes: IntArray, split: Boolean)
+    /** Chain order, first to last, with each block's lane (see [replaceChain]). */
+    external fun setRouting(ids: LongArray, lanes: IntArray, split: Boolean)
+    /**
+     * Where the two lanes meet. [balance] -1 (A only)..1 (B only); pans -1 (left)..1 (right);
+     * [flipB] inverts lane B; [solo] 0 none, 1 A, 2 B; [monoOut] same signal on both sides.
+     */
+    external fun setLaneMix(balance: Float, panA: Float, panB: Float, flipB: Boolean, solo: Int, monoOut: Boolean)
     external fun setBlockEnabled(id: Long, enabled: Boolean)
 
     external fun setInputGainDb(db: Float)

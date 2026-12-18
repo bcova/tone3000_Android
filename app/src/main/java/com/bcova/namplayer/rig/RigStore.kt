@@ -26,6 +26,34 @@ data class SavedBlock(
     val file: String? = null,
     val fileName: String? = null,
     val tone: LoadedTone? = null,
+    val lane: Lane = Lane.MAIN,
+)
+
+/**
+ * Where a block sits when the chain is split (branch and merge, like the TONE3000 plugin).
+ * [engineCode] matches EngineCore::Lane.
+ */
+@Serializable
+enum class Lane(val engineCode: Int) { MAIN(0), A(1), B(2), AFTER(3) }
+
+/**
+ * Branch and merge. Analogy: a splitter box after the shared blocks sends your signal down two
+ * cables (lane A and lane B). Unmerged, A plays on the left and B on the right; merged, a mixer
+ * joins them again before the blocks after the merge.
+ */
+@Serializable
+data class Routing(
+    val split: Boolean = false,
+    val merged: Boolean = false,
+    /** -1 = only lane A .. 0 = both .. 1 = only lane B. */
+    val balance: Float = 0f,
+    /** -1 = left .. 1 = right. */
+    val panA: Float = -1f,
+    val panB: Float = 1f,
+    /** Inverts lane B; fixes a thin, hollow sound when the two lanes cancel. */
+    val flipB: Boolean = false,
+    /** Same sound on both sides (mono amp, PA, one earbud). */
+    val monoOut: Boolean = false,
 )
 
 /** Everything needed to rebuild the sound: chain + gate + EQ + levels. */
@@ -41,6 +69,7 @@ data class RigState(
     val bass: Float = 5f,
     val middle: Float = 5f,
     val treble: Float = 5f,
+    val routing: Routing = Routing(),
 ) {
     val files: Set<String> get() = blocks.mapNotNull { it.file }.toSet()
 }

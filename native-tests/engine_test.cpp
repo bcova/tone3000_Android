@@ -247,6 +247,109 @@ int main()
     CHECK(full.blockCount() == EngineCore::kMaxBlocks, "swap leaves 8");
   }
 
+  std::printf("4c) Branch and merge: two lanes, mix, polarity, solo, mono\n");
+  {
+    // Renders the whole input in stereo; returns left and right.
+    auto stereoRun = [&](EngineCore& core) {
+      std::vector<float> L(input.size()), R(input.size());
+      for (size_t pos = 0; pos + 240 <= input.size(); pos += 240)
+        core.process(input.data() + pos, L.data() + pos, R.data() + pos, 240);
+      return std::array<std::vector<float>, 2>{L, R};
+    };
+    // Both skip the first 10 ms, where a mix change fades in (no clicks).
+    auto maxDiff = [](const std::vector<float>& a, const std::vector<float>& b) {
+      float d = 0;
+      for (size_t i = 480; i < a.size(); ++i)
+        d = std::max(d, std::fabs(a[i] - b[i]));
+      return d;
+    };
+    auto peakOf = [](const std::vector<float>& a) {
+      float p = 0;
+      for (size_t i = 480; i < a.size(); ++i)
+        p = std::max(p, std::fabs(a[i]));
+      return p;
+    };
+    const std::string amp = (models / "wavenet.nam").string(), cab = (tmp / "cab.wav").string();
+    using L = EngineCore;
+
+    EngineCore ref(kRate); // amp -> cab, the plain way
+    ref.loadBlock(1, amp);
+    ref.loadBlock(2, cab);
+    const auto r = stereoRun(ref);
+
+    // One amp into two identical cabs (a fresh rig each time, so the amp starts from silence).
+    auto twoCabs = [&](float balance, bool flipB, int solo, bool mono) {
+      EngineCore two(kRate);
+      two.loadBlock(1, amp);
+      two.loadBlock(2, cab);
+      two.loadBlock(3, cab);
+      two.setRouting({1, 2, 3}, {L::kMain, L::kLaneA, L::kLaneB}, true);
+      two.setLaneMix(balance, -1, 1, flipB, solo, mono);
+      return stereoRun(two);
+    };
+    auto t = twoCabs(0, false, 0, false);
+    CHECK(maxDiff(t[0], r[0]) < 1e-4f && maxDiff(t[1], r[1]) < 1e-4f, "split: amp into two cabs = A left, B right");
+
+    // Flip lane B's polarity and fold to mono: the two identical lanes cancel out.
+    t = twoCabs(0, true, 0, true);
+    CHECK(peakOf(t[0]) < 1e-4f && peakOf(t[1]) < 1e-4f, "polarity flip + mono: identical lanes cancel");
+
+    // Solo A: only the left side plays.
+    t = twoCabs(0, false, 1, false);
+    CHECK(maxDiff(t[0], r[0]) < 1e-4f && peakOf(t[1]) < 1e-4f, "solo A: lane B silent");
+
+    // Balance all the way to B: lane A silent.
+    t = twoCabs(1, false, 0, false);
+    CHECK(peakOf(t[0]) < 1e-4f && maxDiff(t[1], r[1]) < 1e-4f, "balance to B: lane A silent");
+
+    // Mono out without flipping: both sides the same, at the plain chain's level.
+    t = twoCabs(0, false, 0, true);
+    CHECK(maxDiff(t[0], t[1]) < 1e-6f && maxDiff(t[0], r[0]) < 1e-4f, "mono out: same on both sides");
+
+    // Merged and centered: two identical lanes into a shared cab = the plain chain with two cabs.
+    EngineCore serial(kRate);
+    serial.loadBlock(1, amp);
+    serial.loadBlock(2, cab);
+    serial.loadBlock(4, cab);
+    const auto s2 = stereoRun(serial);
+    EngineCore merged(kRate);
+    merged.loadBlock(1, amp);
+    merged.loadBlock(2, cab);
+    merged.loadBlock(3, cab);
+    merged.loadBlock(4, cab);
+    merged.setRouting({1, 2, 3, 4}, {L::kMain, L::kLaneA, L::kLaneB, L::kAfter}, true);
+    merged.setLaneMix(0, 0, 0, false, 0, false);
+    const auto m = stereoRun(merged);
+    CHECK(maxDiff(m[0], s2[0]) < 1e-3f && maxDiff(m[1], s2[1]) < 1e-3f, "merge: centered lanes at unity into the shared cab");
+
+    // Dry next to wet: lane A empty (dry), lane B has the amp.
+    EngineCore dryWet(kRate);
+    dryWet.loadBlock(1, amp);
+    dryWet.setRouting({1}, {L::kLaneB}, true);
+    const auto d = stereoRun(dryWet);
+    CHECK(maxDiff(d[0], input) < 1e-4f && peakOf(d[1]) > 1e-3f && maxDiff(d[1], input) > 1e-2f, "dry left, amp right");
+
+    // Not split: lanes are ignored and it's one line again.
+    EngineCore line(kRate);
+    line.loadBlock(1, amp);
+    line.loadBlock(2, cab);
+    line.setRouting({1, 2}, {L::kMain, L::kLaneB}, false);
+    const auto ln = stereoRun(line);
+    CHECK(maxDiff(ln[0], r[0]) < 1e-4f, "split off: plain chain");
+
+    // Gapless preset switch into a split rig.
+    EngineCore sw(kRate);
+    sw.loadBlock(1, amp);
+    sw.stageBlock(10, amp);
+    sw.stageBlock(11, cab);
+    sw.stageBlock(12, cab);
+    sw.replaceChain({10, 11, 12}, {L::kMain, L::kLaneA, L::kLaneB}, true);
+    sw.setLaneMix(0, -1, 1, false, 0, false);
+    const auto w = stereoRun(sw);
+    CHECK(sw.blockCount() == 3 && !sw.hasBlock(1), "swap into a split rig: exactly the new blocks");
+    CHECK(maxDiff(w[0], r[0]) < 1e-4f && maxDiff(w[1], r[1]) < 1e-4f, "swap into a split rig: plays both lanes");
+  }
+
   std::printf("4) Pedal -> amp -> cab chain, odd block size\n");
   {
     EngineCore core(kRate);

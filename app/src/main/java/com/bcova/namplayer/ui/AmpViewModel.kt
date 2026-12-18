@@ -19,12 +19,14 @@ import com.bcova.namplayer.audio.PedalController
 import com.bcova.namplayer.rig.AppSettings
 import com.bcova.namplayer.rig.DeviceChoice
 import com.bcova.namplayer.rig.PedalAction
+import com.bcova.namplayer.rig.Lane
 import com.bcova.namplayer.rig.LoadedTone
 import com.bcova.namplayer.rig.Preset
 import com.bcova.namplayer.rig.Recording
 import com.bcova.namplayer.rig.Recordings
 import com.bcova.namplayer.rig.RigState
 import com.bcova.namplayer.rig.RigStore
+import com.bcova.namplayer.rig.Routing
 import com.bcova.namplayer.rig.SavedBlock
 import com.bcova.namplayer.rig.SavedSession
 import com.bcova.namplayer.rig.TunerReading
@@ -55,6 +57,7 @@ class ChainBlock(val id: Long, val kind: BlockKind) {
     var enabled by mutableStateOf(true)
     var levelDb by mutableFloatStateOf(0f)
     var loading by mutableStateOf(false)
+    var lane by mutableStateOf(Lane.MAIN)
     val isEmpty: Boolean get() = fileName == null
 }
 
@@ -126,6 +129,13 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
     var middle by mutableFloatStateOf(5f)
         private set
     var treble by mutableFloatStateOf(5f)
+        private set
+
+    /** Branch and merge (saved in presets). */
+    var routing by mutableStateOf(Routing())
+        private set
+    /** Listen to one lane only: 0 none, 1 A, 2 B. Not saved, so a preset never loads half silent. */
+    var solo by mutableIntStateOf(0)
         private set
 
     // Presets
@@ -283,15 +293,31 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
 
     val canAddBlock: Boolean get() = blocks.size < MAX_BLOCKS
 
-    fun addBlock(kind: BlockKind): ChainBlock? {
+    /** The lane a block picked in the browser goes to ("+ Add to lane B"); null = the usual place. */
+    var pendingLane: Lane? = null
+
+    /** Adds an empty block. [lane] null = a sensible place (with a split: pedals before it, effects after a merge, the rest in lane A). */
+    fun addBlock(kind: BlockKind, lane: Lane? = null): ChainBlock? {
         if (!canAddBlock) {
             message = "The chain is full ($MAX_BLOCKS blocks). Phones usually run out of power before that."
             return null
         }
-        val block = ChainBlock(nextId++, kind)
+        val target = lane ?: when {
+            !routing.split -> Lane.MAIN
+            kind == BlockKind.PEDAL -> Lane.MAIN
+            routing.merged && (kind == BlockKind.OUTBOARD || kind == BlockKind.SPACE) -> Lane.AFTER
+            else -> Lane.A
+        }
+        val block = ChainBlock(nextId++, kind).apply { this.lane = target }
         // The usual order: pedals -> amp -> cab -> outboard -> space. A new block goes right after
-        // the last block that comes before it in that order.
-        val index = blocks.indexOfLast { rank(it.kind) <= rank(kind) } + 1
+        // the last block of its lane that comes before it in that order (or at the start of its lane).
+        val inLane = blocks.filter { it.lane == target }
+        val after = inLane.lastOrNull { rank(it.kind) <= rank(kind) }
+        val index = when {
+            after != null -> blocks.indexOf(after) + 1
+            inLane.isNotEmpty() -> blocks.indexOf(inLane.first())
+            else -> blocks.indexOfLast { it.lane.ordinal <= target.ordinal } + 1
+        }
         blocks.add(index, block)
         pushOrder()
         return block
@@ -317,12 +343,13 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
         block.levelDb = 0f
     }
 
-    /** True when the chain isn't in the usual pedals -> amp -> cab -> outboard -> space order. */
-    val chainOutOfOrder: Boolean get() = blocks.zipWithNext().any { (a, b) -> rank(a.kind) > rank(b.kind) }
+    /** True when a lane isn't in the usual pedals -> amp -> cab -> outboard -> space order. */
+    val chainOutOfOrder: Boolean
+        get() = Lane.entries.any { lane -> blocks.filter { it.lane == lane }.zipWithNext().any { (a, b) -> rank(a.kind) > rank(b.kind) } }
 
-    /** Puts the chain in the usual order (blocks of the same kind keep their order). */
+    /** Puts each lane in the usual order (blocks of the same kind keep their order). */
     fun tidyOrder() {
-        val sorted = blocks.sortedBy { rank(it.kind) }
+        val sorted = blocks.sortedWith(compareBy<ChainBlock>({ it.lane.ordinal }, { rank(it.kind) }))
         blocks.clear()
         blocks.addAll(sorted)
         pushOrder()
@@ -336,13 +363,101 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
         BlockKind.SPACE -> 4
     }
 
+    /** Moves a block one step up (-1) or down (+1) within its lane. */
     fun move(block: ChainBlock, delta: Int) {
-        val from = blocks.indexOf(block)
-        val to = from + delta
-        if (from < 0 || to !in blocks.indices) return
-        blocks.removeAt(from)
-        blocks.add(to, block)
+        val lane = blocks.filter { it.lane == block.lane }
+        val from = lane.indexOf(block)
+        val other = lane.getOrNull(from + delta) ?: return
+        val i = blocks.indexOf(block)
+        val j = blocks.indexOf(other)
+        blocks[i] = other
+        blocks[j] = block
         pushOrder()
+    }
+
+    fun canMove(block: ChainBlock, delta: Int): Boolean {
+        val lane = blocks.filter { it.lane == block.lane }
+        return (lane.indexOf(block) + delta) in lane.indices
+    }
+
+    // ---- Branch and merge
+
+    /**
+     * Splits the chain after [block] (null = before the first block). The blocks after that
+     * point go to lane A; lane B starts empty (a clean copy of the signal until you add blocks).
+     */
+    fun splitAfter(block: ChainBlock?) {
+        if (routing.split) return
+        val cut = if (block == null) 0 else blocks.indexOf(block) + 1
+        blocks.forEachIndexed { i, b -> b.lane = if (i < cut) Lane.MAIN else Lane.A }
+        routing = routing.copy(split = true, merged = false, panA = -1f, panB = 1f, balance = 0f)
+        solo = 0
+        pushOrder()
+        pushMix()
+    }
+
+    /** Joins the lanes into one mix; blocks added after this point are shared by both lanes. */
+    fun mergeLanes() {
+        if (!routing.split || routing.merged) return
+        routing = routing.copy(merged = true, panA = 0f, panB = 0f)
+        pushOrder()
+        pushMix()
+    }
+
+    /** Back to separate lanes: blocks after the merge move to the end of lane A. */
+    fun unmergeLanes() {
+        if (!routing.merged) return
+        blocks.filter { it.lane == Lane.AFTER }.forEach { it.lane = Lane.A }
+        routing = routing.copy(merged = false, panA = -1f, panB = 1f)
+        pushOrder()
+        pushMix()
+    }
+
+    /** Back to one line: lane B's blocks are removed, everything else stays in order. */
+    fun joinLanes() {
+        blocks.filter { it.lane == Lane.B }.forEach { removeBlockQuietly(it) }
+        blocks.forEach { it.lane = Lane.MAIN }
+        routing = Routing(monoOut = false)
+        solo = 0
+        pushOrder()
+        pushMix()
+    }
+
+    /** Puts a block in another lane (at the end of it). */
+    fun setLane(block: ChainBlock, lane: Lane) {
+        val allowed = when (lane) {
+            Lane.MAIN -> true
+            Lane.A, Lane.B -> routing.split
+            Lane.AFTER -> routing.merged
+        }
+        if (!allowed || block.lane == lane) return
+        blocks.remove(block)
+        block.lane = lane
+        blocks.add(blocks.indexOfLast { it.lane.ordinal <= lane.ordinal } + 1, block)
+        pushOrder()
+    }
+
+    fun setLaneMix(
+        balance: Float = routing.balance,
+        panA: Float = routing.panA,
+        panB: Float = routing.panB,
+        flipB: Boolean = routing.flipB,
+        monoOut: Boolean = routing.monoOut,
+    ) {
+        routing = routing.copy(balance = balance, panA = panA, panB = panB, flipB = flipB, monoOut = monoOut)
+        pushMix()
+    }
+
+    fun setSoloLane(lane: Int) {
+        solo = lane
+        pushMix()
+    }
+
+    private fun pushMix() = with(routing) { NativeAudio.setLaneMix(balance, panA, panB, flipB, solo, monoOut) }
+
+    private fun removeBlockQuietly(block: ChainBlock) {
+        NativeAudio.removeBlock(block.id)
+        blocks.remove(block)
     }
 
     fun setBlockLevel(block: ChainBlock, db: Float) {
@@ -355,8 +470,16 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
         NativeAudio.setBlockEnabled(block.id, enabled)
     }
 
+    /** Tells the engine the order and lanes. Keeps the list grouped: main, lane A, lane B, after the merge. */
     private fun pushOrder() {
-        NativeAudio.setOrder(blocks.map { it.id }.toLongArray())
+        if (!routing.split) blocks.forEach { it.lane = Lane.MAIN }
+        if (!routing.merged) blocks.filter { it.lane == Lane.AFTER }.forEach { it.lane = Lane.A }
+        val grouped = blocks.sortedBy { it.lane.ordinal } // stable: keeps the order inside each lane
+        if (grouped != blocks.toList()) {
+            blocks.clear()
+            blocks.addAll(grouped)
+        }
+        NativeAudio.setRouting(blocks.map { it.id }.toLongArray(), blocks.map { it.lane.engineCode }.toIntArray(), routing.split)
     }
 
     /**
@@ -368,7 +491,8 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
         rigLock.withLock {
             val block = blocks.firstOrNull { it.id == blockId }
                 ?: (if (blockId == BlockTarget.AUTO.blockId) autoBlock(kind) else null) // Browse tab: a fitting block
-                ?: addBlock(kind) ?: return@withLock message
+                ?: addBlock(kind, pendingLane.takeIf { blockId != BlockTarget.AUTO.blockId }.also { pendingLane = null })
+                ?: return@withLock message
             loadIntoBlock(block, file, tone, preferredName ?: file.name)
         }
 
@@ -483,7 +607,7 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The current sound as plain data. */
     fun snapshot(): RigState = RigState(
-        blocks = blocks.map { SavedBlock(it.kind.name, it.enabled, it.levelDb, it.file, it.fileName, it.tone) },
+        blocks = blocks.map { SavedBlock(it.kind.name, it.enabled, it.levelDb, it.file, it.fileName, it.tone, it.lane) },
         inputGainDb = inputGainDb,
         outputGainDb = outputGainDb,
         normalize = normalize,
@@ -493,9 +617,9 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
         bass = bass,
         middle = middle,
         treble = treble,
+        routing = routing,
     )
 
-    /** Rebuilds the whole rig from [rig]. Returns how many files couldn't be loaded. */
     /**
      * Switches to [rig] without a gap: the new blocks load silently beside the chain that's
      * playing (like a stage crew setting up behind the curtain), then everything swaps at once.
@@ -508,6 +632,11 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
             val block = ChainBlock(nextId++, kind).apply {
                 enabled = saved.enabled
                 levelDb = saved.levelDb
+                lane = when {
+                    !rig.routing.split -> Lane.MAIN
+                    saved.lane == Lane.AFTER && !rig.routing.merged -> Lane.A
+                    else -> saved.lane
+                }
             }
             staged += block
             val name = saved.file ?: continue
@@ -523,8 +652,12 @@ class AmpViewModel(app: Application) : AndroidViewModel(app) {
             NativeAudio.setBlockEnabled(block.id, block.enabled)
             NativeAudio.setBlockLevelDb(block.id, block.levelDb)
         }
-        // The swap: one step for the chain, then the knobs.
-        NativeAudio.replaceChain(staged.map { it.id }.toLongArray())
+        // The swap: one step for the chain (and its lanes), then the knobs.
+        staged.sortBy { it.lane.ordinal }
+        routing = rig.routing
+        solo = 0
+        pushMix() // the lane mix first, so the new lanes start at the right balance
+        NativeAudio.replaceChain(staged.map { it.id }.toLongArray(), staged.map { it.lane.engineCode }.toIntArray(), rig.routing.split)
         blocks.clear()
         blocks.addAll(staged)
         setInputGain(rig.inputGainDb)
